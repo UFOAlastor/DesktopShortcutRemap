@@ -10,16 +10,16 @@ namespace DesktopShortcutRemap
         private const int KeyboardHook = 13, MouseHook = 14;
         private const uint KeyDown = 0x0100, KeyUp = 0x0101, SysKeyDown = 0x0104, SysKeyUp = 0x0105;
         private const uint XDown = 0x020B, XUp = 0x020C, Quit = 0x0012, Timer = 0x0113;
-        private const uint SendPending = 0x8001, BeginStop = 0x8002;
+        private const uint SendPending = 0x8001, BeginStop = 0x8002, ReleaseStaleRestore = 0x8003;
         private const int DrainMilliseconds = 200;
         private const ushort VkShift = 0x10, VkControl = 0x11, VkAlt = 0x12;
         private const ushort VkLWin = 0x5B, VkRWin = 0x5C, VkLShift = 0xA0, VkRShift = 0xA1;
         private const ushort VkLControl = 0xA2, VkRControl = 0xA3, VkLAlt = 0xA4, VkRAlt = 0xA5;
         private const ushort MenuMask = 0xE8; // Unassigned VK; masks a restored Alt press without typing a character.
         private const uint ExtendedFlag = 1, KeyUpFlag = 2, HookAltDown = 0x20;
-        private const uint ShortcutTag = 0x44535230, RestoreTag = ShortcutTag + 1;
+        private const uint ShortcutTag = 0x44535230, RestoreTag = ShortcutTag + 1, CleanupTag = ShortcutTag + 2;
 
-        internal static bool IsShortcutTag(uint tag) { return tag == ShortcutTag || tag == RestoreTag; }
+        internal static bool IsShortcutTag(uint tag) { return tag == ShortcutTag || tag == RestoreTag || tag == CleanupTag; }
 
         private readonly ForegroundPolicy policy;
         private readonly object lifecycle = new object();
@@ -27,6 +27,7 @@ namespace DesktopShortcutRemap
         private readonly HookProc mouseProc;
         private readonly Pending[] queue = new Pending[32];
         private readonly ShortcutBatch shortcut = new ShortcutBatch();
+        private readonly NativeInput[] cleanup = new NativeInput[1];
         private static readonly ushort[] ModifierKeys = { VkLAlt, VkRAlt, VkLControl, VkRControl, VkLShift, VkRShift, VkLWin, VkRWin };
         private readonly int inputSize = Marshal.SizeOf(typeof(NativeInput));
         private Thread worker;
@@ -135,6 +136,17 @@ namespace DesktopShortcutRemap
                     if (result == 0) break;
                     if (message.window == IntPtr.Zero && stopping && message.message == Timer && message.wParam == drainTimer) break;
                     if (message.window == IntPtr.Zero && !stopping && message.message == SendPending) DrainQueue();
+                    if (message.window == IntPtr.Zero && message.message == ReleaseStaleRestore)
+                    {
+                        var side = (Modifiers)message.wParam.ToUInt32();
+                        for (int bit = 0; bit < ModifierKeys.Length; bit++)
+                        {
+                            if ((side & ~state.Physical & (Modifiers)(1 << bit)) == 0) continue;
+                            cleanup[0] = MakeInput(ModifierKeys[bit], true, false);
+                            cleanup[0].payload.keyboard.extraInfo = new UIntPtr(CleanupTag);
+                            if (SendInput(1, cleanup, inputSize) != 1) ReportSendError();
+                        }
+                    }
                     if (message.window != IntPtr.Zero) DispatchMessageW(ref message);
                 }
                 status = () => Ui.Get("Stopped");
@@ -177,11 +189,22 @@ namespace DesktopShortcutRemap
                     if (modifier != Modifiers.None) state.ObserveHookModifier(modifier, down, Marshal.ReadInt32(data, 12));
                 }
             }
-            else if (down && Marshal.ReadIntPtr(data, 16) == new IntPtr(RestoreTag))
+            else
             {
-                // A physical up may have reached the hook after we built the batch.
-                Modifiers modifier = GetModifier(Marshal.ReadInt32(data), data, (flags & ExtendedFlag) != 0);
-                if ((state.Physical & modifier) == 0) return new IntPtr(1);
+                uint tag = unchecked((uint)Marshal.ReadInt32(data, 16));
+                if (tag == RestoreTag || tag == CleanupTag)
+                {
+                    int vk = Marshal.ReadInt32(data);
+                    Modifiers side = GetModifier(vk, data, (flags & ExtendedFlag) != 0);
+                    if (down && tag == RestoreTag && (state.Physical & side) == 0 && side != Modifiers.None)
+                    {
+                        // Cancel delivery and also balance the synthetic make in the
+                        // system input stream. The release rechecks a subsequent re-press.
+                        PostThreadMessageW(threadId, ReleaseStaleRestore, new UIntPtr((uint)side), IntPtr.Zero);
+                        return new IntPtr(1);
+                    }
+                    if (!down && tag == CleanupTag && (state.Physical & side) != 0) return new IntPtr(1);
+                }
             }
             return CallNextHookEx(IntPtr.Zero, code, message, data);
         }

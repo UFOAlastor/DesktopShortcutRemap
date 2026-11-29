@@ -14,10 +14,13 @@ namespace DesktopShortcutRemap
         private readonly List<Keys> received = new List<Keys>();
         private readonly List<IntPtr> windows = new List<IntPtr>();
         private int menuMaskUps;
+        private readonly List<string> syntheticAlt = new List<string>();
 
         public bool PreFilterMessage(ref Message message)
         {
             if (!windows.Contains(message.HWnd)) return false;
+            if (message.Msg >= 0x100 && message.Msg <= 0x105 && message.WParam.ToInt32() == 0x12)
+                syntheticAlt.Add(message.Msg.ToString("X") + "/" + GetMessageExtraInfo().ToInt64().ToString("X"));
             if ((message.Msg == 0x101 || message.Msg == 0x105) && message.WParam.ToInt32() == 0xE8) menuMaskUps++;
             if (message.Msg != 0x100 && message.Msg != 0x104) return false;
             Keys key = (Keys)message.WParam.ToInt32();
@@ -100,14 +103,22 @@ namespace DesktopShortcutRemap
                 if (hooks.Status != Ui.Get("Running") || GetForegroundWindow() != form.Handle)
                     throw new InvalidOperationException("Cannot exercise the late restore in the test window.");
                 int masksBefore = menuMaskUps;
+                syntheticAlt.Clear();
                 int length = batch.Build((int)PressKey.X, alt, alt, Modifiers.LeftControl);
                 if (batch.Send(length, 40) != length) throw new InvalidOperationException("Late restore batch failed.");
                 // The X down reaches the window before Ctrl up and the guarded
                 // Alt restore. The final menu-mask up follows both in this batch.
                 WaitFor(() => received.Count == 6 && menuMaskUps >= masksBefore + 2);
-                if (received[5] != (Keys.Control | Keys.X) || InputHooks.AsyncModifiers() != Modifiers.None)
-                    throw new InvalidOperationException("Late restore: window received " + received[5]
-                        + ", final modifiers " + InputHooks.AsyncModifiers());
+                if (received[5] != (Keys.Control | Keys.X)) throw new InvalidOperationException("Expected Ctrl+X.");
+                try { WaitFor(() => InputHooks.AsyncModifiers() == Modifiers.None); }
+                catch (InvalidOperationException)
+                {
+                    var field = typeof(InputHooks).GetField("state", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                    throw new InvalidOperationException("Late restore: final modifiers " + InputHooks.AsyncModifiers()
+                        + ", hook state " + ((RemapStateMachine)field.GetValue(hooks)).Physical
+                        + ", fixture Alt messages " + String.Join(", ", syntheticAlt)
+                        + ", session " + System.Diagnostics.Process.GetCurrentProcess().SessionId);
+                }
             }
         }
 
@@ -124,6 +135,7 @@ namespace DesktopShortcutRemap
         }
 
         [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] private static extern IntPtr GetMessageExtraInfo();
         [DllImport("user32.dll")] private static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
     }
 }
