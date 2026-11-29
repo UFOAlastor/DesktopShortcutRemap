@@ -1,0 +1,79 @@
+name: Inspect native Task View on Windows 11
+on:
+  push:
+    branches: [verify/taskview-uia]
+permissions: {}
+jobs:
+  probe:
+    runs-on: windows-11-arm
+    timeout-minutes: 6
+    steps:
+      - name: Inspect shell accessibility on an isolated desktop
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase,System.Windows.Forms,System.Drawing
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class Probe {
+            [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+            [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
+            [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+          }
+          '@
+          [void][Probe]::SetProcessDPIAware()
+          $build = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuildNumber
+          Write-Host "Windows build $build; Explorer processes $(@(Get-Process explorer -ErrorAction SilentlyContinue).Count)"
+          $fixture = Join-Path $env:RUNNER_TEMP 'TaskViewProbe.exe'
+          Add-Type -OutputAssembly $fixture -OutputType WindowsApplication -ReferencedAssemblies System.Windows.Forms,System.Drawing -TypeDefinition @'
+          using System.Windows.Forms;
+          public class Fixture {
+            [System.STAThread] public static void Main(string[] a) { Application.Run(new Form {Text="Fixture "+a[0]}); }
+          }
+          '@
+          function Info($el) {
+            $c = $el.Current
+            $id = $c.AutomationId
+            if ($id -notmatch '^[A-Za-z0-9_.-]{0,90}$') { $id = '<dynamic>' }
+            $fixtureName = if ($c.Name -match '^Fixture [AB]$') { $c.Name } else { '' }
+            $pat = ($el.GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName.Split('.')[0] }) -join ','
+            return "$($c.ControlType.ProgrammaticName) class=$($c.ClassName) id=$id fixture=$fixtureName patterns=$pat"
+          }
+          function Foreground { [System.Windows.Automation.AutomationElement]::FromHandle([Probe]::GetForegroundWindow()) }
+          $a = Start-Process $fixture A -PassThru
+          $b = Start-Process $fixture B -PassThru
+          try {
+            Start-Sleep -Seconds 1
+            Write-Host "before: $(Info (Foreground))"
+            [Probe]::keybd_event(0x5b,0x5b,1,[uintptr]::Zero)
+            [Probe]::keybd_event(9,0x0f,0,[uintptr]::Zero)
+            [Probe]::keybd_event(9,0x0f,2,[uintptr]::Zero)
+            [Probe]::keybd_event(0x5b,0x5b,3,[uintptr]::Zero)
+            Start-Sleep -Seconds 2
+            $root = Foreground
+            Write-Host "after: $(Info $root)"
+            $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
+            $bounds = $null
+            function Dump($el,$depth) {
+              if ($null -eq $el -or $depth -gt 16 -or $script:count -gt 250) { return }
+              $script:count++
+              Write-Host (" " * $depth + (Info $el))
+              if ($el.Current.Name -match 'Fixture [AB]' -and $el.Current.BoundingRectangle.Width -gt 20 -and $null -eq $script:bounds) { $script:bounds = $el.Current.BoundingRectangle }
+              $child = $walker.GetFirstChild($el)
+              while ($null -ne $child) { Dump $child ($depth+1); $child = $walker.GetNextSibling($child) }
+            }
+            Dump $root 0
+            if ($null -ne $bounds) {
+              $x = [int]($bounds.Left+$bounds.Width/2); $y = [int]($bounds.Top+$bounds.Height/2)
+              [void][Probe]::SetCursorPos($x,$y)
+              Start-Sleep -Milliseconds 600
+              $hit = [System.Windows.Automation.AutomationElement]::FromPoint([System.Windows.Point]::new($x,$y))
+              Write-Host "center: $(Info $hit)"
+              $script:count=0; Dump (Foreground) 0
+            }
+          } finally {
+            [Probe]::keybd_event(27,1,0,[uintptr]::Zero); [Probe]::keybd_event(27,1,2,[uintptr]::Zero)
+            $a.Refresh(); $b.Refresh()
+            if (-not $a.HasExited) { $a.Kill() }; if (-not $b.HasExited) { $b.Kill() }
+          }
