@@ -79,6 +79,11 @@ namespace DesktopShortcutRemap
                     foreach (var output in new[] { rules.Find((PressKey)0x77, Modifiers.None),
                         rules.Find(PressKey.Middle, Modifiers.None), rules.FindTap(Modifiers.LeftControl) })
                     {
+                        if (InputHooks.AsyncModifiers() != Modifiers.None)
+                            throw new Exception("Windows retained a modifier after confirmation: " + InputHooks.AsyncModifiers());
+                        // Let Explorer finish closing its overlay after the new foreground
+                        // window is published, before exercising a separate open operation.
+                        Thread.Sleep(900);
                         OpenView();
                         host = GetForegroundWindow();
                         thread = GetWindowThreadProcessId(host, out shellPid);
@@ -155,7 +160,22 @@ namespace DesktopShortcutRemap
         private static void OpenView()
         {
             PressWinTab();
-            Thread.Sleep(1500);
+            var elapsed = Stopwatch.StartNew();
+            do
+            {
+                var foreground = GetForegroundWindow();
+                if (TaskViewSelection.IsShellHost(foreground) && TaskViewSelection.Timeline(foreground) != null)
+                {
+                    // UIA can publish the list before the opening animation settles.
+                    Thread.Sleep(400);
+                    return;
+                }
+                Thread.Sleep(80);
+            } while (elapsed.ElapsedMilliseconds < 6000);
+            var window = GetForegroundWindow();
+            throw new Exception("Opening Task View did not produce the shell tree. Foreground class: "
+                + (window == IntPtr.Zero ? "(none)" : AutomationElement.FromHandle(window).Current.ClassName)
+                + ", modifiers: " + InputHooks.AsyncModifiers());
         }
 
         private static void PressWinTab()

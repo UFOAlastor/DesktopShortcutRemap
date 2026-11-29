@@ -266,11 +266,11 @@ namespace DesktopShortcutRemap
                     }
                 }
             }
-            else if (vk == 9 && tag != FallbackTag && HandleTaskViewTab(down)) return new IntPtr(1);
+            else if (vk == 9 && tag != FallbackTag && HandleTaskViewTab(down, !RemapStateMachine.InjectedKeyboard(flags))) return new IntPtr(1);
             return CallNextHookEx(IntPtr.Zero, code, message, data);
         }
 
-        private bool HandleTaskViewTab(bool down)
+        private bool HandleTaskViewTab(bool down, bool physical)
         {
             if (!down)
             {
@@ -281,7 +281,8 @@ namespace DesktopShortcutRemap
             if (tabDown) return consumeTab;
             tabDown = true;
             if (!active || stopping || Paused || !TaskViewSelectionEnabled
-                || !TaskViewSelection.IsWinTab(9, deliveredModifiers)) return false;
+                || !TaskViewSelection.IsWinTab(9, deliveredModifiers)
+                || (physical && !TaskViewSelection.IsWinTab(9, AsyncModifiers()))) return false;
             Target target = readAllowed();
             NativePoint point;
             if (target == null || !TaskViewSelection.IsShellHost(target.Window) || !GetPhysicalCursorPos(out point)) return false;
