@@ -13,10 +13,13 @@ namespace DesktopShortcutRemap
     {
         private readonly List<Keys> received = new List<Keys>();
         private readonly List<IntPtr> windows = new List<IntPtr>();
+        private int menuMaskUps;
 
         public bool PreFilterMessage(ref Message message)
         {
-            if (!windows.Contains(message.HWnd) || (message.Msg != 0x100 && message.Msg != 0x104)) return false;
+            if (!windows.Contains(message.HWnd)) return false;
+            if ((message.Msg == 0x101 || message.Msg == 0x105) && message.WParam.ToInt32() == 0xE8) menuMaskUps++;
+            if (message.Msg != 0x100 && message.Msg != 0x104) return false;
             Keys key = (Keys)message.WParam.ToInt32();
             if (key != Keys.A && key != Keys.X && key != Keys.N) return false;
             received.Add(key | Control.ModifierKeys);
@@ -96,11 +99,15 @@ namespace DesktopShortcutRemap
                 hooks.Start();
                 if (hooks.Status != Ui.Get("Running") || GetForegroundWindow() != form.Handle)
                     throw new InvalidOperationException("Cannot exercise the late restore in the test window.");
+                int masksBefore = menuMaskUps;
                 int length = batch.Build((int)PressKey.X, alt, alt, Modifiers.LeftControl);
                 if (batch.Send(length, 40) != length) throw new InvalidOperationException("Late restore batch failed.");
-                WaitFor(() => received.Count == 6);
+                // The X down reaches the window before Ctrl up and the guarded
+                // Alt restore. The final menu-mask up follows both in this batch.
+                WaitFor(() => received.Count == 6 && menuMaskUps >= masksBefore + 2);
                 if (received[5] != (Keys.Control | Keys.X) || InputHooks.AsyncModifiers() != Modifiers.None)
-                    throw new InvalidOperationException("Late synthetic restore left Alt down.");
+                    throw new InvalidOperationException("Late restore: window received " + received[5]
+                        + ", final modifiers " + InputHooks.AsyncModifiers());
             }
         }
 
