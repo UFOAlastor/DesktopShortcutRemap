@@ -5,6 +5,7 @@
 .github/workflows/windows.yml
 .gitignore
 BUILD.md
+CHANGELOG.md
 CONTRIBUTING.md
 DesktopShortcutRemap.ico
 LICENSE
@@ -13,6 +14,7 @@ build.ps1
 docs/images/mappings.png
 install.ps1
 release-files.txt
+src/AssemblyInfo.cs
 src/ForegroundPolicy.cs
 src/GameLibrary.cs
 src/InputHooks.cs

@@ -15,3 +15,13 @@ jobs:
       - name: Build and exercise settings
         shell: powershell
         run: .\build.ps1 -Test -UiTest -Package
+      - name: Save tested release files
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: DesktopShortcutRemap-windows-x64
+          path: |
+            dist/DesktopShortcutRemap.exe
+            dist/DesktopShortcutRemap-source.zip
+          if-no-files-found: error
+          retention-days: 3
