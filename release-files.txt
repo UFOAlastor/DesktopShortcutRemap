@@ -12,6 +12,7 @@ LICENSE
 README.en.md
 README.md
 build.ps1
+docs/images/mappings.en.png
 docs/images/mappings.png
 install.ps1
 release-files.txt

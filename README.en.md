@@ -14,6 +14,8 @@ Customize keyboard shortcuts and mouse buttons in Windows desktop apps. When you
 
 If PowerToys or your mouse software already handles the same shortcut, turn off the duplicate mapping in one of the apps.
 
+![Mappings window showing the default keyboard and mouse shortcuts](docs/images/mappings.en.png)
+
 ## Customizing mappings
 
 Choose **Add**, enter a **Trigger** and an **Output**, then choose **Save**. Pick a key from the list, type a shortcut, or choose **Record** and press the combination. To record a mouse button, press it over the recording button. Saved rules take effect immediately.
