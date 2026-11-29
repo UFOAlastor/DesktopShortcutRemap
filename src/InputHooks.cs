@@ -16,7 +16,7 @@ namespace DesktopShortcutRemap
         private const ushort VkLWin = 0x5B, VkRWin = 0x5C, VkLShift = 0xA0, VkRShift = 0xA1;
         private const ushort VkLControl = 0xA2, VkRControl = 0xA3, VkLAlt = 0xA4, VkRAlt = 0xA5;
         private const ushort MenuMask = 0xE8; // Unassigned VK; masks a restored Alt press without typing a character.
-        private const uint ExtendedFlag = 1, KeyUpFlag = 2;
+        private const uint ExtendedFlag = 1, KeyUpFlag = 2, HookAltDown = 0x20;
 
         private readonly ForegroundPolicy policy;
         private readonly object lifecycle = new object();
@@ -162,7 +162,7 @@ namespace DesktopShortcutRemap
                 int vk = Marshal.ReadInt32(data, 0);
                 if (RemapStateMachine.IsKeyboardKey(vk))
                 {
-                    if (HandlePress((PressKey)vk, down)) return new IntPtr(1);
+                    if (HandlePress((PressKey)vk, down, (flags & HookAltDown) != 0)) return new IntPtr(1);
                 }
                 else
                 {
@@ -199,7 +199,7 @@ namespace DesktopShortcutRemap
             return CallNextHookEx(IntPtr.Zero, code, message, data);
         }
 
-        private bool HandlePress(PressKey key, bool down)
+        private bool HandlePress(PressKey key, bool down, bool? eventAltDown = null)
         {
             bool queued = false;
             if (active && !stopping && !Paused && count < queue.Length && state.IsFirstDown(key, down))
@@ -207,7 +207,7 @@ namespace DesktopShortcutRemap
                 var table = Mappings;
                 Modifiers source = state.Physical;
                 Chord output = table.Find(key, source);
-                if (output != null && (AsyncModifiers() & ~source) == 0)
+                if (state.ConfirmPressModifiers(AsyncModifiers(), eventAltDown) && output != null)
                 {
                     Target target = policy.ReadAllowed();
                     if (target != null)
@@ -240,26 +240,26 @@ namespace DesktopShortcutRemap
                 head = (head + 1) % queue.Length;
                 count--;
                 if (Paused || Mappings != pending.Table) continue;
-                Modifiers logical = AsyncModifiers();
-                if (state.CanDispatch(pending.Source, logical, pending.Version))
-                    SendShortcut(pending, logical);
+                SendShortcut(pending);
             }
             wakePosted = false;
         }
 
-        private void SendShortcut(Pending pending, Modifiers logical)
+        private void SendShortcut(Pending pending)
         {
             int key = pending.Output.Key;
             if (key != (int)pending.Key && IsDown(PhysicalVk(key))) return;
-            Modifiers physical = state.Physical, initial = physical | logical;
-            int length = shortcut.Build(key, physical, initial, pending.Output.OutputModifiers(physical));
             if (Paused || stopping || Mappings != pending.Table || !policy.StillAllowed(pending.Target)) return;
+            Modifiers logical = AsyncModifiers();
+            if (!state.CanDispatch(pending.Source, logical, pending.Version)) return;
+            Modifiers held = state.Physical & logical;
+            int length = shortcut.Build(key, held, logical, pending.Output.OutputModifiers(held));
             int sent = shortcut.Send(length, inputSize);
             if (sent == length) { status = Running; return; }
             ReportSendError();
             if (sent > 0)
             {
-                length = shortcut.Recover(sent, initial, state.Physical, key);
+                length = shortcut.Recover(sent, logical, held & state.Physical, key);
                 if (length > 0) shortcut.Send(length, inputSize);
             }
         }

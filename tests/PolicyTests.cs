@@ -112,15 +112,18 @@ namespace DesktopShortcutRemap
                 }, epic);
                 scanner.Scan();
                 string firstGame = Path.Combine(steam, @"steamapps\common\Game One");
+                string wallpaper = Path.Combine(other, @"steamapps\common\wallpaper_engine");
                 string secondGame = Path.Combine(other, @"steamapps\common\Game Two");
-                CheckDirectories(scanner, firstGame, secondGame, epicGame);
+                CheckDirectories(scanner, firstGame, secondGame, wallpaper, epicGame);
+                Check(scanner.DefaultAllowedDirectories.Length == 1 && scanner.DefaultAllowedDirectories[0] == wallpaper,
+                    "Only Wallpaper Engine is allowed by default in the secondary Steam library.");
                 var copy = scanner.Directories;
                 copy[0] = "mutated";
-                CheckDirectories(scanner, firstGame, secondGame, epicGame);
+                CheckDirectories(scanner, firstGame, secondGame, wallpaper, epicGame);
 
                 File.WriteAllText(folders, "\"LibraryFolders\" { \"1\" " + Quote(other) + " }");
                 scanner.Scan();
-                CheckDirectories(scanner, firstGame, secondGame, epicGame);
+                CheckDirectories(scanner, firstGame, secondGame, wallpaper, epicGame);
                 Check(scanner.Status.IndexOf("failed", StringComparison.OrdinalIgnoreCase) < 0, "Legacy Steam format succeeds.");
 
                 registryUnavailable = true;
@@ -130,13 +133,14 @@ namespace DesktopShortcutRemap
                 WriteSteamGame(first, "New Game");
                 scanner.Scan();
                 string updated = Path.Combine(steam, @"steamapps\common\New Game");
-                CheckDirectories(scanner, updated, secondGame, epicGame);
+                CheckDirectories(scanner, updated, secondGame, wallpaper, epicGame);
+                Check(Array.IndexOf(scanner.DefaultAllowedDirectories, wallpaper) >= 0, "Offline library retains its defaults.");
                 Check(scanner.Status.Contains("simulated registry failure") && scanner.Status.Contains("previous results kept"), "Scan failures are reported.");
 
                 File.Delete(folders);
                 WriteSteamGame(first, @"..\escaped");
                 scanner.Scan();
-                CheckDirectories(scanner, updated, secondGame, epicGame);
+                CheckDirectories(scanner, updated, secondGame, wallpaper, epicGame);
 
                 registryUnavailable = false;
                 File.WriteAllText(folders, "\"LibraryFolders\" { }");
@@ -144,6 +148,7 @@ namespace DesktopShortcutRemap
                 File.Delete(epicManifest);
                 scanner.Scan();
                 CheckDirectories(scanner);
+                Check(scanner.DefaultAllowedDirectories.Length == 0, "Removed library drops its defaults.");
             }
             finally { Directory.Delete(sandbox, true); }
         }

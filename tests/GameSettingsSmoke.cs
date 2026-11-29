@@ -21,6 +21,9 @@ namespace DesktopShortcutRemap
             try
             {
                 File.WriteAllText(Path.Combine(fixture, "example.item"), @"{""InstallLocation"":""C:\\ExampleGame""}");
+                string steamApps = Directory.CreateDirectory(Path.Combine(fixture, "steamapps")).FullName;
+                File.WriteAllText(Path.Combine(steamApps, "appmanifest_431960.acf"),
+                    "\"AppState\" { \"installdir\" \"wallpaper_engine\" }");
                 Check(Ui.Resolve(null, new CultureInfo("zh-TW")) == Ui.Chinese &&
                     Ui.Resolve("auto", new CultureInfo("de-DE")) == Ui.English &&
                     Ui.Resolve(Ui.English, new CultureInfo("zh-CN")) == Ui.English, "System language selection");
@@ -37,7 +40,7 @@ namespace DesktopShortcutRemap
                         Check(choice.Checked && json.Deserialize<Settings>(json.Serialize(settings)).Language == code,
                             "Tray selection and persisted language match");
                         var output = screenshotDirectory == null ? null : Path.Combine(screenshotDirectory, code);
-                        CheckSettingsWindow(new GameLibrary(() => new string[0], fixture), output, code);
+                        CheckSettingsWindow(new GameLibrary(() => new[] { fixture }, fixture), output, code);
                         Console.WriteLine("Settings UI passed for " + code);
                     }
                     menu.DropDownItems[0].PerformClick();
@@ -82,8 +85,13 @@ namespace DesktopShortcutRemap
                         if (dialog == null) return;
                         edit.Stop();
                         var fields = Walk(dialog).OfType<ComboBox>().ToArray();
-                        fields.Single(field => field.AccessibleName == Ui.Get("Trigger")).Text = "Ctrl+Mouse4";
-                        fields.Single(field => field.AccessibleName == Ui.Get("Output")).Text = "F8";
+                        var trigger = fields.Single(field => field.AccessibleName == Ui.Get("Trigger"));
+                        var record = Find<Button>(trigger.Parent, Ui.Get("Record"));
+                        record.Focus();
+                        record.PerformClick();
+                        var f8 = Message.Create(record.Handle, 0x100, (IntPtr)(int)Keys.F8, IntPtr.Zero);
+                        Check(record.PreProcessMessage(ref f8) && trigger.Text == "F8", "Record a single key.");
+                        fields.Single(field => field.AccessibleName == Ui.Get("Output")).Text = "Ctrl+C";
                         Screenshot(dialog, screenshotDirectory, "editor");
                         Find<Button>(dialog, Ui.Get("Save")).PerformClick();
                     };
@@ -92,8 +100,8 @@ namespace DesktopShortcutRemap
                         edit.Start();
                         Find<Button>(tabs.TabPages[0], Ui.Get("Add")).PerformClick();
                     }
-                    Check(saves == 1 && mappings.Items.Count == 12 && settings.Mappings[11].To == "F8"
-                        && hooks.Mappings.Find(PressKey.X1, Modifiers.RightControl).Key == 0x77,
+                    Check(saves == 1 && mappings.Items.Count == 12 && settings.Mappings[11].From == "F8"
+                        && hooks.Mappings.Find((PressKey)Keys.F8, Modifiers.None).Key == 'C',
                         "Saving a rule through the editor updates settings, the list, and the hook table.");
                     Find<Button>(tabs.TabPages[0], Ui.Get("Delete")).PerformClick();
                     Check(saves == 2 && mappings.Items.Count == 11, "Removing the new mapping updates the active table.");
@@ -106,7 +114,7 @@ namespace DesktopShortcutRemap
                     Check(tabs.SelectedIndex == 1 && auto.Items.Count == snapshot.DetectedDirectories.Length && !allow.Enabled && !restore.Enabled,
                         "Automatic tab lists every discovered path and actions require selection.");
                     Check(auto.ClientSize.Height > 100, "Automatic list has visible row space.");
-                    auto.SelectedIndex = 0;
+                    auto.SelectedItem = auto.Items.Cast<object>().Single(item => item.ToString().EndsWith("ExampleGame"));
                     string path = detail.Text;
                     Check(path.Length > 0 && allow.Enabled && !restore.Enabled, "Selection displays the path and enables allowing remapping.");
                     var selected = auto.SelectedItem;
@@ -115,11 +123,26 @@ namespace DesktopShortcutRemap
                     Check(ReferenceEquals(selected, auto.SelectedItem), "Refresh does not rebuild an unchanged list or lose selection.");
                     allow.PerformClick();
                     Check(saves == 1 && settings.DisabledAutoDirectories.Single() == path
-                        && policy.GetGameSettingsSnapshot().DisabledAutoDirectories.Single() == path
+                        && policy.GetGameSettingsSnapshot().DisabledAutoDirectories.Contains(path)
                         && detail.Text == path && !allow.Enabled && restore.Enabled, "Selecting and allowing publishes an opt-out without losing selection.");
                     restore.PerformClick();
                     Check(saves == 2 && settings.DisabledAutoDirectories.Length == 0 && allow.Enabled && !restore.Enabled,
                         "Restoring clears the opt-out and keeps the selected row.");
+                    auto.SelectedItem = auto.Items.Cast<object>().Single(item => item.ToString().EndsWith("wallpaper_engine"));
+                    string wallpaper = detail.Text;
+                    Check(!allow.Enabled && restore.Enabled && auto.SelectedItem.ToString().Contains(Ui.Get("Allowed")),
+                        "Wallpaper Engine is listed with remapping enabled by default.");
+                    restore.PerformClick();
+                    var json = new JavaScriptSerializer();
+                    var saved = json.Deserialize<Settings>(json.Serialize(settings));
+                    Check(saved.ForcedAutoExclusions.Single() == wallpaper && allow.Enabled && !restore.Enabled,
+                        "Excluding Wallpaper Engine persists the choice.");
+                    policy.UpdateExclusions(saved.Exclusions, saved.DisabledAutoDirectories, saved.ForcedAutoExclusions);
+                    Check(!policy.GetGameSettingsSnapshot().DisabledAutoDirectories.Contains(wallpaper),
+                        "Reloading settings keeps Wallpaper Engine excluded.");
+                    allow.PerformClick();
+                    Check(settings.ForcedAutoExclusions.Length == 0 && !allow.Enabled && restore.Enabled,
+                        "Re-enabling Wallpaper Engine restores its default.");
 
                     tabs.SelectedIndex = 2;
                     var manual = Find<ListBox>(tabs.TabPages[2]);
@@ -128,7 +151,7 @@ namespace DesktopShortcutRemap
                     manual.SelectedIndex = 0;
                     Check(remove.Enabled, "Remove becomes enabled when a manual rule is selected.");
                     remove.PerformClick();
-                    Check(saves == 3 && settings.Exclusions.Length == 0 && manual.Items.Count == 0 && !remove.Enabled,
+                    Check(saves == 5 && settings.Exclusions.Length == 0 && manual.Items.Count == 0 && !remove.Enabled,
                         "Removing the selected manual rule updates the view and settings.");
                     tabs.SelectedIndex = 3;
                     string status = Find<TextBox>(tabs.TabPages[3]).Text;

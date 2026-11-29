@@ -18,7 +18,7 @@ If PowerToys or your mouse software already handles the same shortcut, turn off 
 
 ## Customizing mappings
 
-Choose **Add**, enter a **Trigger** and an **Output**, then choose **Save**. Pick a key from the list, type a shortcut, or choose **Record** and press the combination. To record a mouse button, press it over the recording button. Saved rules take effect immediately.
+Choose **Add**, enter a **Trigger** and an **Output**, then choose **Save**. Pick a key from the list, type a shortcut, or choose **Record** and press a single key or combination. For example, set the trigger to F8 and the output to Ctrl+C to copy with one key. To record a mouse button, press it over the recording button. Saved rules take effect immediately.
 
 | Trigger | Output | Result |
 | --- | --- | --- |
@@ -33,7 +33,7 @@ Choose **Add**, enter a **Trigger** and an **Output**, then choose **Save**. Pic
 
 ## Game exclusions
 
-**Automatic exclusions** lists installation folders detected from Steam, Epic, GOG, Ubisoft Connect and Xbox PC. Select a folder to **Allow remapping** or **Restore exclusion**. Xbox detection covers XboxGames-style PC installations on local fixed drives, including custom folders with a standard library marker. Older WindowsApps installations can be excluded manually. Wallpaper Engine is treated as a desktop app by default.
+**Automatic exclusions** lists installation folders detected from Steam, Epic, GOG, Ubisoft Connect and Xbox PC. Select a folder to **Allow remapping** or **Exclude selected app**. Xbox detection covers XboxGames-style PC installations on local fixed drives, including custom folders with a standard library marker. Older WindowsApps installations can be excluded manually. The Steam version of Wallpaper Engine appears in this list with remapping enabled by default. Select its folder and choose **Exclude selected app** to turn remapping off for it.
 
 Under **Manual exclusions**, add an executable or folder to keep its original controls. Manual exclusions take priority. Rules follow the foreground window, so a game running in the background does not change how shortcuts work in your editor or browser.
 

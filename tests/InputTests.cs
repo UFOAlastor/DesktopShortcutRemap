@@ -15,6 +15,7 @@ namespace DesktopShortcutRemap
             KeyboardShortcutsPairIndependently();
             SideButtonsPairIndependently();
             ModifierRulesAndQueuedWork();
+            MissedAltReleasePassesOrdinaryKeys();
             MappingPersistence();
             ShortcutBatches();
             InjectedFlagsAndNativeLayout();
@@ -73,7 +74,6 @@ namespace DesktopShortcutRemap
             state.ObserveModifier(Modifiers.LeftAlt, true);
             ulong version = state.OtherModifierVersion(Modifiers.LeftAlt);
             Require(rules.Find(PressKey.C, state.Physical) != null, "physical left Alt qualifies");
-            Require(state.CanDispatch(Modifiers.LeftAlt, Modifiers.None, version), "async Alt may lag");
             Require(!state.CanDispatch(Modifiers.LeftAlt, Modifiers.LeftControl, version), "logical Ctrl blocks work");
             state.ObserveModifier(Modifiers.LeftAlt, false);
             Require(state.CanDispatch(Modifiers.LeftAlt, Modifiers.None, version), "fast Alt release still dispatches");
@@ -82,6 +82,26 @@ namespace DesktopShortcutRemap
             state.ObserveModifier(Modifiers.LeftShift, false);
             Require(!state.CanDispatch(Modifiers.LeftAlt, Modifiers.None, version), "transient unrelated modifier cancels work");
             Require(rules.Find(PressKey.C, Modifiers.LeftControl | Modifiers.RightAlt) == null, "AltGr passes by default");
+        }
+
+        private static void MissedAltReleasePassesOrdinaryKeys()
+        {
+            var rules = new MappingTable(MappingRule.Defaults(2));
+            foreach (char key in "AXCVZFSPNO")
+            {
+                var state = new RemapStateMachine(Modifiers.None, vk => false);
+                state.ObserveModifier(Modifiers.LeftAlt, true);
+                Require(state.ConfirmPressModifiers(Modifiers.LeftAlt, true), "held left Alt qualifies");
+                Require(!state.ConfirmPressModifiers(Modifiers.LeftAlt, false), "plain keyboard event vetoes stale Alt");
+                Require(!state.ConfirmPressModifiers(Modifiers.None, false), "missed Alt up passes the next key");
+                Require(rules.Find((PressKey)key, state.Physical) == null, "plain typing stays unmapped");
+                Require(!state.ConfirmPressModifiers(Modifiers.LeftAlt, true), "logical Alt alone cannot start a chord");
+                state.ObserveModifier(Modifiers.RightAlt, true);
+                Require(state.ConfirmPressModifiers(Modifiers.RightAlt, true)
+                    && rules.Find((PressKey)key, state.Physical) == null, "right Alt does not trigger left Alt rules");
+                Require(!state.ConfirmPressModifiers(Modifiers.None, null), "mouse press clears a missed release");
+                Require(state.ConfirmPressModifiers(Modifiers.None, null), "next bare mouse press qualifies");
+            }
         }
 
         private static void MappingPersistence()

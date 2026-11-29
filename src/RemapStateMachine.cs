@@ -74,11 +74,22 @@ namespace DesktopShortcutRemap
         internal void ObserveModifier(Modifiers modifier, bool down)
         {
             Modifiers next = down ? physical | modifier : physical & ~modifier;
-            if (next == physical) return;
+            Modifiers changed = next ^ physical;
+            if (changed == Modifiers.None) return;
             physical = next;
             modifierVersion++;
             for (int bit = 0; bit < lastChange.Length; bit++)
-                if ((int)modifier == (1 << bit)) lastChange[bit] = modifierVersion;
+                if ((changed & (Modifiers)(1 << bit)) != 0) lastChange[bit] = modifierVersion;
+        }
+
+        internal bool ConfirmPressModifiers(Modifiers logical, bool? eventAltDown)
+        {
+            Modifiers observed = physical;
+            // A release can be missed across desktops. Forget stale bits, but never
+            // promote an injected or otherwise unobserved down into a physical press.
+            ObserveModifier(observed & ~logical, false);
+            bool altHeld = (observed & (Modifiers.LeftAlt | Modifiers.RightAlt)) != 0;
+            return observed == logical && (!eventAltDown.HasValue || eventAltDown.Value == altHeld);
         }
 
         internal bool CanDispatch(Modifiers source, Modifiers logical, ulong originalVersion)

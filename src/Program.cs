@@ -67,7 +67,7 @@ namespace DesktopShortcutRemap
                 using (var policy = new ForegroundPolicy())
                 using (var hooks = new InputHooks(policy))
                 {
-                    policy.UpdateExclusions(settings.Exclusions, settings.DisabledAutoDirectories);
+                    policy.UpdateExclusions(settings.Exclusions, settings.DisabledAutoDirectories, settings.ForcedAutoExclusions);
                     hooks.Paused = true;
                     hooks.Start();
                     using (var timer = new System.Windows.Forms.Timer { Interval = 1200 })
@@ -108,7 +108,7 @@ namespace DesktopShortcutRemap
             try { Startup.MigrateLegacy(); }
             catch (Exception ex) { ShowError(ex); }
             policy = new ForegroundPolicy();
-            policy.UpdateExclusions(settings.Exclusions, settings.DisabledAutoDirectories);
+            policy.UpdateExclusions(settings.Exclusions, settings.DisabledAutoDirectories, settings.ForcedAutoExclusions);
             hooks = new InputHooks(policy) { Paused = startPaused || loadWarning != null, Mappings = new MappingTable(settings.Mappings) };
             try { hooks.Start(); }
             catch
@@ -366,6 +366,7 @@ namespace DesktopShortcutRemap
             var disabled = new System.Collections.Generic.HashSet<string>(snapshot.DisabledAutoDirectories, comparer);
             var paths = new System.Collections.Generic.SortedSet<string>(detected, comparer);
             paths.UnionWith(disabled);
+            paths.UnionWith(settings.ForcedAutoExclusions);
             var rows = new System.Collections.Generic.List<RuleRow>();
             foreach (string path in paths)
             {
@@ -442,11 +443,15 @@ namespace DesktopShortcutRemap
             var selected = automatic.SelectedItem as RuleRow;
             if (selected == null || selected.Disabled != enabled) return;
             var updated = new System.Collections.Generic.HashSet<string>(settings.DisabledAutoDirectories, StringComparer.OrdinalIgnoreCase);
-            if (enabled) updated.Remove(selected.Path);
-            else updated.Add(selected.Path);
-            var directories = new string[updated.Count];
-            updated.CopyTo(directories);
-            Apply(settings.Exclusions, directories);
+            var forced = new System.Collections.Generic.HashSet<string>(settings.ForcedAutoExclusions, StringComparer.OrdinalIgnoreCase);
+            bool allowedByDefault = Array.Exists(policy.GetGameSettingsSnapshot().DefaultAllowedDirectories,
+                path => String.Equals(path, selected.Path, StringComparison.OrdinalIgnoreCase));
+            updated.Remove(selected.Path);
+            forced.Remove(selected.Path);
+            if (enabled && allowedByDefault) forced.Add(selected.Path);
+            if (!enabled && !allowedByDefault) updated.Add(selected.Path);
+            Apply(settings.Exclusions, new System.Collections.Generic.List<string>(updated).ToArray(),
+                new System.Collections.Generic.List<string>(forced).ToArray());
         }
 
         private sealed class RuleRow
@@ -504,7 +509,7 @@ namespace DesktopShortcutRemap
             var updated = new System.Collections.Generic.List<string>(settings.Exclusions);
             if (updated.Exists(value => MatchesManualRule(value, row))) return;
             updated.Add(path);
-            Apply(updated.ToArray(), settings.DisabledAutoDirectories);
+            Apply(updated.ToArray(), settings.DisabledAutoDirectories, settings.ForcedAutoExclusions);
         }
 
         private static bool MatchesManualRule(string raw, RuleRow row)
@@ -520,27 +525,30 @@ namespace DesktopShortcutRemap
             if (selected == null) return;
             var updated = new System.Collections.Generic.List<string>(settings.Exclusions);
             if (updated.RemoveAll(value => MatchesManualRule(value, selected)) != 0)
-                Apply(updated.ToArray(), settings.DisabledAutoDirectories);
+                Apply(updated.ToArray(), settings.DisabledAutoDirectories, settings.ForcedAutoExclusions);
         }
 
-        private void Apply(string[] updatedExclusions, string[] updatedDisabled)
+        private void Apply(string[] updatedExclusions, string[] updatedDisabled, string[] updatedForced)
         {
             var oldExclusions = settings.Exclusions;
             var oldDisabled = settings.DisabledAutoDirectories;
+            var oldForced = settings.ForcedAutoExclusions;
             try
             {
                 settings.Exclusions = updatedExclusions;
                 settings.DisabledAutoDirectories = updatedDisabled;
+                settings.ForcedAutoExclusions = updatedForced;
                 saveSettings();
             }
             catch (Exception ex)
             {
                 settings.Exclusions = oldExclusions;
                 settings.DisabledAutoDirectories = oldDisabled;
+                settings.ForcedAutoExclusions = oldForced;
                 TrayContext.ShowError(ex);
                 return;
             }
-            policy.UpdateExclusions(settings.Exclusions, settings.DisabledAutoDirectories);
+            policy.UpdateExclusions(settings.Exclusions, settings.DisabledAutoDirectories, settings.ForcedAutoExclusions);
             ReloadManual();
             UpdateView();
         }

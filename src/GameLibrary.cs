@@ -20,6 +20,7 @@ namespace DesktopShortcutRemap
         private string[] directories = new string[0];
         private readonly Dictionary<string, string[]> steamLibraries = new Dictionary<string, string[]>(PathComparer);
         private readonly Dictionary<string, string[]> steamGames = new Dictionary<string, string[]>(PathComparer);
+        private readonly Dictionary<string, string> wallpaperByLibrary = new Dictionary<string, string>(PathComparer);
         private string[] epicGames = new string[0];
         private bool epicScanned;
 
@@ -36,6 +37,7 @@ namespace DesktopShortcutRemap
         }
 
         public string[] Directories { get { return (string[])directories.Clone(); } }
+        internal string[] DefaultAllowedDirectories { get { return Sorted(wallpaperByLibrary.Values); } }
         public string Status { get; private set; }
 
         public void Scan()
@@ -62,14 +64,18 @@ namespace DesktopShortcutRemap
             }
 
             RemoveInactive(steamGames, activeLibraries);
+            RemoveInactive(wallpaperByLibrary, activeLibraries);
             var result = new HashSet<string>(PathComparer);
             foreach (string library in Sorted(activeLibraries))
             {
                 string[] games;
                 try
                 {
-                    games = ReadSteamGames(library);
+                    string wallpaper;
+                    games = ReadSteamGames(library, out wallpaper);
                     steamGames[library] = games;
+                    if (wallpaper == null) wallpaperByLibrary.Remove(library);
+                    else wallpaperByLibrary[library] = wallpaper;
                     status.Add(Ui.Format("GameCount", "Steam " + library, games.Length));
                 }
                 catch (Exception e) { status.Add(Failed("Steam " + library, e)); }
@@ -99,7 +105,7 @@ namespace DesktopShortcutRemap
             return Ui.Format("SourceError", source, exception.Message);
         }
 
-        private static void RemoveInactive(Dictionary<string, string[]> cache, HashSet<string> active)
+        private static void RemoveInactive<T>(Dictionary<string, T> cache, HashSet<string> active)
         {
             foreach (string key in new List<string>(cache.Keys))
                 if (!active.Contains(key)) cache.Remove(key);
@@ -163,16 +169,15 @@ namespace DesktopShortcutRemap
             return Sorted(libraries);
         }
 
-        private static string[] ReadSteamGames(string library)
+        private static string[] ReadSteamGames(string library, out string wallpaper)
         {
+            wallpaper = null;
             string steamapps = Path.Combine(library, "steamapps");
             string common = Path.Combine(steamapps, "common");
             var games = new HashSet<string>(PathComparer);
             foreach (string file in Directory.EnumerateFiles(steamapps, "appmanifest_*.acf"))
             {
                 if (!Path.GetExtension(file).Equals(".acf", StringComparison.OrdinalIgnoreCase)) continue;
-                // Wallpaper Engine is a desktop app for remapping purposes, regardless of the Steam library it is in.
-                if (Path.GetFileName(file).Equals(WallpaperEngineManifest, StringComparison.OrdinalIgnoreCase)) continue;
                 try
                 {
                     string relative = RequiredString(RequiredObject(ReadVdf(file), "AppState"), "installdir");
@@ -181,6 +186,8 @@ namespace DesktopShortcutRemap
                     if (game == null || !PolicyPaths.IsDescendant(game, common))
                         throw new InvalidDataException(Ui.Get("OutsideSteam"));
                     games.Add(game);
+                    if (Path.GetFileName(file).Equals(WallpaperEngineManifest, StringComparison.OrdinalIgnoreCase))
+                        wallpaper = game;
                 }
                 catch (Exception e) { throw new InvalidDataException(Path.GetFileName(file) + ": " + e.Message, e); }
             }

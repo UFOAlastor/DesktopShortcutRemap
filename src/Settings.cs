@@ -15,6 +15,7 @@ namespace DesktopShortcutRemap
     public sealed class Settings
     {
         private string[] disabledAutoDirectories = new string[0];
+        private string[] forcedAutoExclusions = new string[0];
 
         private MappingRule[] mappings;
 
@@ -38,6 +39,12 @@ namespace DesktopShortcutRemap
         {
             get { return (string[])disabledAutoDirectories.Clone(); }
             set { disabledAutoDirectories = PolicyPaths.NormalizeDirectories(value); }
+        }
+
+        public string[] ForcedAutoExclusions
+        {
+            get { return (string[])forcedAutoExclusions.Clone(); }
+            set { forcedAutoExclusions = PolicyPaths.NormalizeDirectories(value); }
         }
 
         public Settings()

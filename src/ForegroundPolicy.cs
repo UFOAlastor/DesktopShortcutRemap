@@ -26,15 +26,17 @@ namespace DesktopShortcutRemap
 
     internal sealed class GameSettingsSnapshot
     {
-        internal GameSettingsSnapshot(string[] detectedDirectories, string[] disabledAutoDirectories, string status)
+        internal GameSettingsSnapshot(string[] detectedDirectories, string[] disabledAutoDirectories, string[] defaultAllowed, string status)
         {
             DetectedDirectories = (string[])detectedDirectories.Clone();
             DisabledAutoDirectories = (string[])disabledAutoDirectories.Clone();
+            DefaultAllowedDirectories = (string[])defaultAllowed.Clone();
             Status = status;
         }
 
         internal string[] DetectedDirectories { get; private set; }
         internal string[] DisabledAutoDirectories { get; private set; }
+        internal string[] DefaultAllowedDirectories { get; private set; }
         internal string Status { get; private set; }
     }
 
@@ -48,6 +50,7 @@ namespace DesktopShortcutRemap
         private volatile bool disposed;
         private bool scanRequested = true;
         private string scanStatus = Ui.Get("Unscanned");
+        private string[] defaultAllowed = new string[0], userAllowed = new string[0], forcedExclusions = new string[0];
         private volatile Rules rules = new Rules(0, false, new string[0], new string[0], new PolicyPaths.Exclusion[0]);
         private volatile Target allowed;
 
@@ -61,13 +64,27 @@ namespace DesktopShortcutRemap
 
         public void UpdateExclusions(string[] exclusions, string[] disabledAutoDirectories)
         {
+            UpdateExclusions(exclusions, disabledAutoDirectories, null);
+        }
+
+        public void UpdateExclusions(string[] exclusions, string[] disabledAutoDirectories, string[] forcedAutoExclusions)
+        {
             PolicyPaths.Exclusion[] updated = PolicyPaths.Exclusions(exclusions);
-            string[] disabled = PolicyPaths.NormalizeDirectories(disabledAutoDirectories);
             lock (changes)
             {
-                if (!disposed)
-                    rules = new Rules(rules.Generation + 1, rules.ScanCompleted, rules.DetectedDirectories, disabled, updated);
+                if (disposed) return;
+                userAllowed = PolicyPaths.NormalizeDirectories(disabledAutoDirectories);
+                forcedExclusions = PolicyPaths.NormalizeDirectories(forcedAutoExclusions);
+                PublishRules(rules.ScanCompleted, rules.DetectedDirectories, updated);
             }
+        }
+
+        private void PublishRules(bool scanned, string[] detected, PolicyPaths.Exclusion[] manual)
+        {
+            var allowedDirs = new HashSet<string>(defaultAllowed, StringComparer.OrdinalIgnoreCase);
+            allowedDirs.UnionWith(userAllowed);
+            allowedDirs.ExceptWith(forcedExclusions);
+            rules = new Rules(rules.Generation + 1, scanned, detected, new List<string>(allowedDirs).ToArray(), manual);
         }
 
         public void Refresh()
@@ -82,10 +99,9 @@ namespace DesktopShortcutRemap
 
         internal GameSettingsSnapshot GetGameSettingsSnapshot()
         {
-            Rules snapshot;
-            string status;
-            lock (changes) { snapshot = rules; status = scanStatus; }
-            return new GameSettingsSnapshot(snapshot.DetectedDirectories, snapshot.DisabledAutoDirectories, StatusWithIntegrityWarning(status));
+            lock (changes)
+                return new GameSettingsSnapshot(rules.DetectedDirectories, rules.DisabledAutoDirectories,
+                    defaultAllowed, StatusWithIntegrityWarning(scanStatus));
         }
 
         private string StatusWithIntegrityWarning(string status)
@@ -156,11 +172,15 @@ namespace DesktopShortcutRemap
                 {
                     library.Scan();
                     string[] directories = library.Directories;
+                    string[] defaults = library.DefaultAllowedDirectories;
                     lock (changes)
                     {
                         if (disposed) return;
-                        if (!rules.ScanCompleted || !SameDirectories(directories, rules.DetectedDirectories))
-                            rules = new Rules(rules.Generation + 1, true, directories, rules.DisabledAutoDirectories, rules.Exclusions);
+                        if (!rules.ScanCompleted || !SameDirectories(directories, rules.DetectedDirectories) || !SameDirectories(defaults, defaultAllowed))
+                        {
+                            defaultAllowed = defaults;
+                            PublishRules(true, directories, rules.Exclusions);
+                        }
                         scanStatus = library.Status;
                     }
                 }
