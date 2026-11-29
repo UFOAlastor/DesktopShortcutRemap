@@ -28,7 +28,8 @@ namespace DesktopShortcutRemap
             using (var b = Start("B"))
             try
             {
-                if (!a.WaitForInputIdle(10000) || !b.WaitForInputIdle(10000)) throw new Exception("Fixture startup failed.");
+                WaitForWindow(a, "A");
+                WaitForWindow(b, "B");
                 OpenView();
                 var host = GetForegroundWindow();
                 if (!TaskViewSelection.IsShellHost(host)) throw new Exception("Foreground is not the native Explorer host.");
@@ -79,14 +80,29 @@ namespace DesktopShortcutRemap
             }
         }
 
+        private static void WaitForWindow(Process process, string name)
+        {
+            string title = "Task View fixture " + name;
+            var elapsed = Stopwatch.StartNew();
+            while (!process.HasExited && elapsed.ElapsedMilliseconds < 15000)
+            {
+                IntPtr window = FindWindow(null, title);
+                uint pid;
+                if (window != IntPtr.Zero && GetWindowThreadProcessId(window, out pid) != 0 && pid == process.Id) return;
+                Thread.Sleep(50);
+            }
+            throw new Exception("Fixture window did not appear: " + name);
+        }
+
         private static bool Same(AutomationElement found, AutomationElement expected)
         { return found != null && Automation.Compare(found, expected); }
 
         private static AutomationElement FindFixture(AutomationElement list, string name)
         {
-            var item = list.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.NameProperty, "Task View fixture " + name));
-            if (item == null) throw new Exception("Fixture thumbnail missing: " + name);
-            return item;
+            foreach (AutomationElement item in list.FindAll(TreeScope.Children,
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem)))
+                if (item.Current.Name.Contains("Task View fixture " + name)) return item;
+            throw new Exception("Fixture thumbnail missing: " + name);
         }
 
         private static Point Center(Rect r)
@@ -107,6 +123,7 @@ namespace DesktopShortcutRemap
 
         [DllImport("user32.dll")] private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
         [DllImport("user32.dll")] private static extern bool SetPhysicalCursorPos(int x, int y);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string className, string title);
         [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
         [DllImport("user32.dll")] private static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
