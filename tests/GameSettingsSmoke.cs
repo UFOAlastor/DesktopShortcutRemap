@@ -75,8 +75,17 @@ namespace DesktopShortcutRemap
                     Check(tabs.TabPages[0].Text == (code == Ui.English ? "Mappings" : "映射")
                         && form.Text == (code == Ui.English ? "DesktopShortcutRemap" : "桌面快捷键映射"),
                         "Main window uses the selected language");
+                    var selection = Find<CheckBox>(tabs.TabPages[0], Ui.Get("TaskViewSelection"));
+                    Check(selection.Checked, "Task View side-button confirmation defaults on.");
+                    selection.Checked = false;
+                    var serializer = new System.Web.Script.Serialization.JavaScriptSerializer();
+                    Check(!serializer.Deserialize<Settings>(serializer.Serialize(settings)).TaskViewSelectionEnabled
+                        && !hooks.TaskViewSelectionEnabled && saves == 1, "Disabling confirmation is applied and saved.");
+                    selection.Checked = true;
+                    Check(settings.TaskViewSelectionEnabled && hooks.TaskViewSelectionEnabled && saves == 2, "Re-enabling confirmation is applied.");
+                    saves = 0;
                     var mappings = Find<ListView>(tabs.TabPages[0]);
-                    Check(tabs.SelectedIndex == 0 && mappings.Items.Count == 11, "Default tab shows the preset.");
+                    Check(tabs.SelectedIndex == 0 && mappings.Items.Count == 12, "Default tab shows the preset.");
                     Screenshot(form, screenshotDirectory, "mappings");
                     var edit = new System.Windows.Forms.Timer { Interval = 100 };
                     edit.Tick += delegate
@@ -91,6 +100,12 @@ namespace DesktopShortcutRemap
                         record.PerformClick();
                         var f8 = Message.Create(record.Handle, 0x100, (IntPtr)(int)Keys.F8, IntPtr.Zero);
                         Check(record.PreProcessMessage(ref f8) && trigger.Text == "F8", "Record a single key.");
+                        record.Focus();
+                        record.PerformClick();
+                        var ctrlDown = Message.Create(record.Handle, 0x100, (IntPtr)0x11, (IntPtr)(0x1D << 16));
+                        var ctrlUp = Message.Create(record.Handle, 0x101, (IntPtr)0x11, (IntPtr)(0x1D << 16));
+                        Check(record.PreProcessMessage(ref ctrlDown) && trigger.Text == "F8", "Wait for release on a lone modifier.");
+                        Check(record.PreProcessMessage(ref ctrlUp) && trigger.Text == "LeftCtrl", "Record left Ctrl on release.");
                         fields.Single(field => field.AccessibleName == Ui.Get("Output")).Text = "Ctrl+C";
                         Screenshot(dialog, screenshotDirectory, "editor");
                         Find<Button>(dialog, Ui.Get("Save")).PerformClick();
@@ -100,11 +115,11 @@ namespace DesktopShortcutRemap
                         edit.Start();
                         Find<Button>(tabs.TabPages[0], Ui.Get("Add")).PerformClick();
                     }
-                    Check(saves == 1 && mappings.Items.Count == 12 && settings.Mappings[11].From == "F8"
-                        && hooks.Mappings.Find((PressKey)Keys.F8, Modifiers.None).Key == 'C',
+                    Check(saves == 1 && mappings.Items.Count == 13 && settings.Mappings[12].From == "LeftCtrl"
+                        && hooks.Mappings.FindTap(Modifiers.LeftControl).Key == 'C',
                         "Saving a rule through the editor updates settings, the list, and the hook table.");
                     Find<Button>(tabs.TabPages[0], Ui.Get("Delete")).PerformClick();
-                    Check(saves == 2 && mappings.Items.Count == 11, "Removing the new mapping updates the active table.");
+                    Check(saves == 2 && mappings.Items.Count == 12, "Removing the new mapping updates the active table.");
                     saves = 0;
                     tabs.SelectedIndex = 1;
                     var auto = Find<ListBox>(tabs.TabPages[1]);

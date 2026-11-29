@@ -17,6 +17,7 @@ namespace DesktopShortcutRemap
             ModifierRulesAndQueuedWork();
             MissedAltReleasePassesOrdinaryKeys();
             ConsecutiveAltShortcuts();
+            ModifierTaps();
             MappingPersistence();
             ShortcutBatches();
             InjectedFlagsAndNativeLayout();
@@ -44,7 +45,7 @@ namespace DesktopShortcutRemap
             for (int vk = 0; vk < 256; vk++)
             {
                 var output = defaults.Find((PressKey)vk, Modifiers.LeftAlt);
-                Require((output != null) == ("AXCVZFSPNO".IndexOf((char)vk) >= 0), "default keys: " + vk);
+                Require((output != null) == ("AXCVZFSPNOB".IndexOf((char)vk) >= 0), "default keys: " + vk);
                 if (output != null) Require(output.Key == vk && output.OutputModifiers(Modifiers.LeftAlt) == Modifiers.LeftControl, "default target");
             }
             var state = new RemapStateMachine(Modifiers.LeftAlt, vk => vk == 'C');
@@ -88,7 +89,7 @@ namespace DesktopShortcutRemap
         private static void MissedAltReleasePassesOrdinaryKeys()
         {
             var rules = new MappingTable(MappingRule.Defaults(2));
-            foreach (char key in "AXCVZFSPNO")
+            foreach (char key in "AXCVZFSPNOB")
             {
                 var state = new RemapStateMachine(Modifiers.None, vk => false);
                 state.ObserveModifier(Modifiers.LeftAlt, true);
@@ -141,6 +142,36 @@ namespace DesktopShortcutRemap
             state.ObserveDeviceAlt(alt, true, 190);
             state.ResetAlt();
             Require(!state.ConfirmPressModifiers(alt, true), "desktop switch or disconnect invalidates device evidence");
+        }
+
+        private static void ModifierTaps()
+        {
+            var rule = new MappingRule { From = "Ctrl", To = "Escape" };
+            var table = new MappingTable(new[] { rule, new MappingRule { From = "RightAlt", To = "Ctrl+B" } });
+            Require(table.FindTap(Modifiers.LeftControl).Key == 27 && table.FindTap(Modifiers.RightControl).Key == 27,
+                "generic tap maps either side");
+            Require(table.FindTap(Modifiers.LeftAlt) == null && table.FindTap(Modifiers.RightAlt).Key == 'B', "sided tap");
+            bool overlap = false;
+            try { new MappingTable(new[] { rule, new MappingRule { From = "LeftCtrl", To = "Tab" } }); }
+            catch (ArgumentException) { overlap = true; }
+            Require(overlap, "generic and sided modifier taps cannot overlap");
+            foreach (var side in new[] { Modifiers.LeftAlt, Modifiers.RightControl, Modifiers.LeftShift, Modifiers.LeftWin })
+            {
+                var state = new RemapStateMachine(Modifiers.None, vk => false);
+                state.ObserveHookModifier(side, true, 1);
+                state.TapCandidate = side;
+                Require(!state.ObserveHookModifier(side, true, 2) && state.ObserveHookModifier(side, false, 3),
+                    "only a solo release fires, including after a repeat");
+                Require(!state.ObserveHookModifier(side, false, 4), "unmatched release cannot fire twice");
+                state.ObserveHookModifier(side, true, 5);
+                state.TapCandidate = side;
+                state.TapCandidate = Modifiers.None; // Another key, mouse button or wheel.
+                Require(!state.ObserveHookModifier(side, false, 6), "using the modifier for another input cancels its tap");
+                state.ObserveHookModifier(side, true, 7);
+                state.TapCandidate = side;
+                state.ResetAlt();
+                Require(!state.ObserveHookModifier(side, false, 8), "desktop or keyboard change cancels pending tap");
+            }
         }
 
         private static void MappingPersistence()

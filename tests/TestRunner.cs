@@ -16,6 +16,8 @@ namespace DesktopShortcutRemap
                     Console.WriteLine("Window received Ctrl+A, Ctrl+X, Ctrl+N, plain X, plain N.");
                     return 0;
                 }
+                if (args.Length == 2 && args[0] == "--task-view-window") { TaskViewSmoke.Fixture(args[1]); return 0; }
+                if (args.Length == 1 && args[0] == "--task-view") { TaskViewSmoke.Run(); return 0; }
                 InputTests.Run();
                 Console.WriteLine("Input tests passed.");
                 if (Array.IndexOf(args, "--input") >= 0) return 0;

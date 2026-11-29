@@ -14,7 +14,7 @@ namespace DesktopShortcutRemap
             for (int i = 0; i < parts.Length; i++)
             {
                 string part = parts[i].Trim();
-                if (i < parts.Length - 1)
+                if (i < parts.Length - 1 || Chord.ModifierMask(part) != Modifiers.None)
                 {
                     if (part.StartsWith("Left", StringComparison.OrdinalIgnoreCase)) part = Ui.Format("LeftModifier", part.Substring(4));
                     else if (part.StartsWith("Right", StringComparison.OrdinalIgnoreCase)) part = Ui.Format("RightModifier", part.Substring(5));
@@ -38,7 +38,7 @@ namespace DesktopShortcutRemap
         internal static MappingRule[] Defaults(int side)
         {
             var rules = new List<MappingRule>();
-            foreach (char key in "AXCVZFSPNO")
+            foreach (char key in "AXCVZFSPNOB")
                 rules.Add(new MappingRule { From = "LeftAlt+" + key, To = "Ctrl+" + key });
             rules.Add(new MappingRule { From = side == 1 ? "Mouse4" : "Mouse5", To = "Win+Tab" });
             return rules.ToArray();
@@ -55,11 +55,29 @@ namespace DesktopShortcutRemap
 
         private Chord(int key) { Key = key; }
 
-        internal static string[] KeyNames()
+        internal static string[] KeyNames(bool trigger = false)
         {
             var names = new List<string>(KeysByName.Keys);
+            if (trigger)
+                foreach (string family in Families)
+                    foreach (string prefix in new[] { "", "Left", "Right" }) names.Add(prefix + family);
             names.Sort(StringComparer.OrdinalIgnoreCase);
             return names.ToArray();
+        }
+
+        internal static Modifiers ModifierMask(string text)
+        {
+            string name = (text ?? "").Trim();
+            for (int f = 0; f < Families.Length; f++)
+            {
+                int side;
+                if (String.Equals(name, Families[f], StringComparison.OrdinalIgnoreCase)) side = 3;
+                else if (String.Equals(name, "Left" + Families[f], StringComparison.OrdinalIgnoreCase)) side = 1;
+                else if (String.Equals(name, "Right" + Families[f], StringComparison.OrdinalIgnoreCase)) side = 2;
+                else continue;
+                return (Modifiers)(side << (f * 2));
+            }
+            return Modifiers.None;
         }
 
         private static Dictionary<string, int> BuildKeys()
@@ -111,19 +129,16 @@ namespace DesktopShortcutRemap
             for (int i = 0; i < parts.Length - 1; i++)
             {
                 string part = parts[i].Trim();
-                int family = -1, side = 0;
+                Modifiers mask = ModifierMask(part);
+                if (mask == Modifiers.None) throw new ArgumentException(Ui.Format("InvalidModifier", part));
                 for (int f = 0; f < Families.Length; f++)
                 {
-                    if (String.Equals(part, Families[f], StringComparison.OrdinalIgnoreCase)) side = 3;
-                    else if (String.Equals(part, "Left" + Families[f], StringComparison.OrdinalIgnoreCase)) side = 1;
-                    else if (String.Equals(part, "Right" + Families[f], StringComparison.OrdinalIgnoreCase)) side = 2;
-                    else continue;
-                    family = f;
+                    int side = ((int)mask >> (2 * f)) & 3;
+                    if (side == 0) continue;
+                    if (chord.sides[f] != 0) throw new ArgumentException(Ui.Format("InvalidModifier", part));
+                    chord.sides[f] = side;
                     break;
                 }
-                if (family < 0 || chord.sides[family] != 0)
-                    throw new ArgumentException(Ui.Format("InvalidModifier", part));
-                chord.sides[family] = side;
             }
             return chord;
         }
@@ -158,6 +173,7 @@ namespace DesktopShortcutRemap
     internal sealed class MappingTable
     {
         private readonly Chord[][] keys = new Chord[(int)PressKey.MouseRight + 1][];
+        private readonly Chord[] taps = new Chord[1 + (int)Modifiers.RightWin];
 
         internal MappingTable(MappingRule[] rules)
         {
@@ -165,8 +181,19 @@ namespace DesktopShortcutRemap
             foreach (var rule in rules)
             {
                 if (rule == null) throw new ArgumentException(Ui.Get("NoRule"));
-                var from = Chord.Parse(rule.From);
                 var to = Chord.Parse(rule.To);
+                Modifiers tap = Chord.ModifierMask(rule.From);
+                if (tap != Modifiers.None)
+                {
+                    for (int side = 1; side < taps.Length; side <<= 1)
+                    {
+                        if (((int)tap & side) == 0) continue;
+                        if (taps[side] != null) throw new ArgumentException(Ui.Format("Overlap", rule.From));
+                        taps[side] = to;
+                    }
+                    continue;
+                }
+                var from = Chord.Parse(rule.From);
                 var row = keys[from.Key];
                 if (row == null) keys[from.Key] = row = new Chord[256];
                 for (int mods = 0; mods < row.Length; mods++)
@@ -179,6 +206,8 @@ namespace DesktopShortcutRemap
                 }
             }
         }
+
+        internal Chord FindTap(Modifiers side) { return taps[(int)side]; }
 
         internal Chord Find(PressKey key, Modifiers mods)
         {

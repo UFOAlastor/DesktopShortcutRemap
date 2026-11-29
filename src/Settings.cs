@@ -34,6 +34,7 @@ namespace DesktopShortcutRemap
         }
 
         public int SideButton { get; set; }
+        public bool TaskViewSelectionEnabled { get; set; }
         public string[] Exclusions { get; set; }
         public string[] DisabledAutoDirectories
         {
@@ -50,6 +51,7 @@ namespace DesktopShortcutRemap
         public Settings()
         {
             SideButton = 2;
+            TaskViewSelectionEnabled = true;
             Exclusions = new string[0];
         }
 

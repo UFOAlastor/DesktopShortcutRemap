@@ -55,6 +55,7 @@ namespace DesktopShortcutRemap
         private readonly ulong[] lastChange = new ulong[8];
 
         internal Modifiers Physical { get { return physical; } }
+        internal Modifiers TapCandidate { get; set; }
 
         internal ulong OtherModifierVersion(Modifiers source)
         {
@@ -79,6 +80,7 @@ namespace DesktopShortcutRemap
             Modifiers next = down ? physical | modifier : physical & ~modifier;
             Modifiers changed = next ^ physical;
             if (changed == Modifiers.None) return;
+            TapCandidate = Modifiers.None;
             physical = next;
             deviceAlt &= physical;
             modifierVersion++;
@@ -86,11 +88,13 @@ namespace DesktopShortcutRemap
                 if ((changed & (Modifiers)(1 << bit)) != 0) lastChange[bit] = modifierVersion;
         }
 
-        internal void ObserveHookModifier(Modifiers modifier, bool down, int time)
+        internal bool ObserveHookModifier(Modifiers modifier, bool down, int time)
         {
+            bool tapped = !down && TapCandidate == modifier && physical == modifier;
             if (down && (modifier & AltKeys) != 0 && (physical & modifier) == 0)
                 altDownTime[modifier == Modifiers.LeftAlt ? 0 : 1] = time;
             ObserveModifier(modifier, down);
+            return tapped;
         }
 
         internal void ObserveDeviceAlt(Modifiers side, bool down, int time)
@@ -103,6 +107,7 @@ namespace DesktopShortcutRemap
 
         internal void ResetAlt()
         {
+            TapCandidate = Modifiers.None;
             ObserveModifier(AltKeys, false);
         }
 

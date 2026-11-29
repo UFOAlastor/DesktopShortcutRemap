@@ -206,7 +206,7 @@ namespace DesktopShortcutRemap
                 string current = Path.Combine(fixture, "current");
                 File.WriteAllText(Path.Combine(old, "settings.json"), "{\"SideButton\":1}");
                 string warning;
-                Check(Settings.LoadFrom(current, old, out warning).Mappings[10].From == "Mouse4" && warning == null, "Legacy settings survive rename");
+                Check(Settings.LoadFrom(current, old, out warning).Mappings[11].From == "Mouse4" && warning == null, "Legacy settings survive rename");
                 Directory.CreateDirectory(current);
                 File.WriteAllText(Path.Combine(current, "settings.json"), "{\"Mappings\":[]}");
                 Check(Settings.LoadFrom(current, old, out warning).Mappings.Length == 0 && warning == null, "Current settings win over legacy");

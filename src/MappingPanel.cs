@@ -22,9 +22,10 @@ namespace DesktopShortcutRemap
             this.hooks = hooks;
             this.save = save;
             Dock = DockStyle.Fill;
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             list.Columns.Add(Ui.Get("Trigger"));
             list.Columns.Add(Ui.Get("Output"));
@@ -54,6 +55,17 @@ namespace DesktopShortcutRemap
             list.DoubleClick += delegate { if (Selected >= 0) Edit(Selected); };
             layout.Controls.Add(list, 0, 0);
             layout.Controls.Add(GameSettingsForm.Buttons(add, edit, remove, reset), 0, 1);
+            var selection = new CheckBox { Text = Ui.Get("TaskViewSelection"), Checked = settings.TaskViewSelectionEnabled, AutoSize = true };
+            selection.CheckedChanged += delegate
+            {
+                if (settings.TaskViewSelectionEnabled == selection.Checked) return;
+                bool old = settings.TaskViewSelectionEnabled;
+                settings.TaskViewSelectionEnabled = selection.Checked;
+                try { save(); }
+                catch (Exception ex) { settings.TaskViewSelectionEnabled = old; selection.Checked = old; TrayContext.ShowError(ex); return; }
+                hooks.TaskViewSelectionEnabled = selection.Checked;
+            };
+            layout.Controls.Add(selection, 0, 2);
             Controls.Add(layout);
             Reload(-1);
         }
@@ -118,8 +130,8 @@ namespace DesktopShortcutRemap
             AutoSizeMode = AutoSizeMode.GrowAndShrink;
             BackColor = SystemColors.Window;
             var grid = new TableLayoutPanel { AutoSize = true, Padding = new Padding(18), ColumnCount = 1 };
-            from = new ChordPicker(Ui.Get("Trigger"), rule == null ? "" : rule.From);
-            to = new ChordPicker(Ui.Get("Output"), rule == null ? "" : rule.To);
+            from = new ChordPicker(Ui.Get("Trigger"), rule == null ? "" : rule.From, true);
+            to = new ChordPicker(Ui.Get("Output"), rule == null ? "" : rule.To, false);
             grid.Controls.Add(from, 0, 0);
             grid.Controls.Add(to, 0, 1);
             grid.Controls.Add(new Label { Text = Ui.Get("EntryExample"), AutoSize = true,
@@ -141,7 +153,7 @@ namespace DesktopShortcutRemap
         {
             private readonly ComboBox input;
 
-            internal ChordPicker(string title, string value)
+            internal ChordPicker(string title, string value, bool trigger)
             {
                 AutoSize = true;
                 ColumnCount = 2;
@@ -150,10 +162,10 @@ namespace DesktopShortcutRemap
                 SetColumnSpan(label, 2);
                 Controls.Add(label, 0, 0);
                 input = new ComboBox { Width = 244, AccessibleName = title, MaxLength = 96, MaxDropDownItems = 12 };
-                input.Items.AddRange(Chord.KeyNames());
+                input.Items.AddRange(Chord.KeyNames(trigger));
                 input.Text = value;
                 Controls.Add(input, 0, 1);
-                Controls.Add(new RecordButton(delegate(string chord) { input.Text = chord; input.Focus(); }), 1, 1);
+                Controls.Add(new RecordButton(delegate(string chord) { input.Text = chord; input.Focus(); }, trigger), 1, 1);
             }
 
             internal string Value { get { return input.Text.Trim(); } }
@@ -163,11 +175,14 @@ namespace DesktopShortcutRemap
         private sealed class RecordButton : Button
         {
             private readonly Action<string> accept;
+            private readonly bool allowTap;
+            private Modifiers recorded, tap;
             private bool recording, capturedClick;
 
-            internal RecordButton(Action<string> accept)
+            internal RecordButton(Action<string> accept, bool allowTap)
             {
                 this.accept = accept;
+                this.allowTap = allowTap;
                 Text = Ui.Get("Record");
                 AutoSize = true;
                 MinimumSize = new Size(102, 0);
@@ -178,6 +193,7 @@ namespace DesktopShortcutRemap
             {
                 if (capturedClick) { capturedClick = false; return; }
                 recording = !recording;
+                recorded = tap = Modifiers.None;
                 Text = recording ? Ui.Get("RecordPrompt") : Ui.Get("Record");
                 base.OnClick(e);
             }
@@ -191,10 +207,29 @@ namespace DesktopShortcutRemap
 
             public override bool PreProcessMessage(ref Message msg)
             {
-                if (recording && (msg.Msg == 0x100 || msg.Msg == 0x104))
+                bool down = msg.Msg == 0x100 || msg.Msg == 0x104;
+                if (recording && (down || msg.Msg == 0x101 || msg.Msg == 0x105))
                 {
+                    long flags = msg.LParam.ToInt64();
+                    Modifiers side = InputHooks.GetModifier(msg.WParam.ToInt32(), (int)(flags >> 16) & 255, (flags & (1 << 24)) != 0);
+                    if (side != Modifiers.None)
+                    {
+                        if (down && (recorded & side) == 0)
+                        {
+                            tap = recorded == Modifiers.None ? side : Modifiers.None;
+                            recorded |= side;
+                        }
+                        if (!down)
+                        {
+                            recorded &= ~side;
+                            if (allowTap && tap == side) Finish(null, side);
+                            tap = Modifiers.None;
+                        }
+                        return true;
+                    }
+                    tap = Modifiers.None;
                     string key = Chord.NameFor(msg.WParam.ToInt32());
-                    if (key != null) Finish(key);
+                    if (down && key != null) Finish(key, InputHooks.AsyncModifiers() | recorded);
                     return true;
                 }
                 return base.PreProcessMessage(ref msg);
@@ -208,22 +243,21 @@ namespace DesktopShortcutRemap
                     string key = e.Button == MouseButtons.Left ? "Mouse1" : e.Button == MouseButtons.Right ? "Mouse2" :
                         e.Button == MouseButtons.Middle ? "Mouse3" : e.Button == MouseButtons.XButton1 ? "Mouse4" : "Mouse5";
                     capturedClick = true;
-                    Finish(key);
+                    Finish(key, InputHooks.AsyncModifiers() | recorded);
                     return;
                 }
                 base.OnMouseDown(e);
             }
 
-            private void Finish(string key)
+            private void Finish(string key, Modifiers mods)
             {
                 var parts = new List<string>();
-                var mods = InputHooks.AsyncModifiers();
                 for (int f = 0; f < Chord.Families.Length; f++)
                 {
                     int side = ((int)mods >> (2 * f)) & 3;
                     if (side != 0) parts.Add((side == 1 ? "Left" : side == 2 ? "Right" : "") + Chord.Families[f]);
                 }
-                parts.Add(key);
+                if (key != null) parts.Add(key);
                 recording = false;
                 Text = Ui.Get("Record");
                 accept(String.Join("+", parts.ToArray()));

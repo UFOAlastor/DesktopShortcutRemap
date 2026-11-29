@@ -27,9 +27,11 @@ Choose **Add**, enter a **Trigger** and an **Output**, then choose **Save**. Pic
 | `F8` | `Mouse3` | Middle-click with F8 |
 
 - **Keys** include letters, digits, F1–F24, navigation keys, the numeric keypad, common punctuation and media keys. `Mouse1` through `Mouse5` refer to the left, right, middle and two side buttons. The editor lists all supported keys.
-- **Modifiers** include `Ctrl`, `Alt`, `Shift` and `Win`. A trigger of `Ctrl+C` accepts either Ctrl key. `LeftCtrl+C` accepts only the left one. Recording preserves the side you press. Type a combination manually if Windows intercepts it while recording.
+- **Modifiers** include `Ctrl`, `Alt`, `Shift` and `Win`. A trigger of `Ctrl+C` accepts either Ctrl key. `LeftCtrl+C` accepts only the left one. Recording preserves the side you press. A modifier can also be a trigger on its own, such as LeftCtrl for Escape. It fires on release when used alone. Holding it for a chord keeps the chord working. Type a combination manually if Windows intercepts it while recording.
 - **Each press produces one output.** Holding the trigger does not repeat the action. Assigning the unmodified left mouse button also takes over ordinary clicks and drags.
-- Double-click a rule to edit it or select it and choose **Delete**. You can remove every rule or use **Restore defaults**. The preset maps left Alt with A, X, C, V, Z, F, S, P, N and O to the corresponding Ctrl shortcuts, and mouse button 5 to Win+Tab.
+- Double-click a rule to edit it or select it and choose **Delete**. You can remove every rule or use **Restore defaults**. The preset maps left Alt with A, X, C, V, Z, F, S, P, N, O and B to the corresponding Ctrl shortcuts, and mouse button 5 to Win+Tab.
+
+Side-button confirmation in Task View is enabled by default under **Mappings**. Press the side button mapped to Win+Tab to open Task View, point at a window thumbnail, then press the same button again to switch. You can confirm as soon as the pointer reaches the thumbnail. Moving or resting the pointer alone keeps Task View open. Confirming over a close button, empty space or a virtual desktop leaves the windows alone.
 
 ## Game exclusions
 

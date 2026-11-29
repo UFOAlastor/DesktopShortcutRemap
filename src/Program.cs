@@ -109,7 +109,8 @@ namespace DesktopShortcutRemap
             catch (Exception ex) { ShowError(ex); }
             policy = new ForegroundPolicy();
             policy.UpdateExclusions(settings.Exclusions, settings.DisabledAutoDirectories, settings.ForcedAutoExclusions);
-            hooks = new InputHooks(policy) { Paused = startPaused || loadWarning != null, Mappings = new MappingTable(settings.Mappings) };
+            hooks = new InputHooks(policy) { Paused = startPaused || loadWarning != null, Mappings = new MappingTable(settings.Mappings),
+                TaskViewSelectionEnabled = settings.TaskViewSelectionEnabled };
             try { hooks.Start(); }
             catch
             {

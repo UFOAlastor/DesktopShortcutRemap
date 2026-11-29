@@ -6,6 +6,7 @@ if (-not (Test-Path -LiteralPath $csc)) { throw "C# compiler not found: $csc" }
 $dist = Join-Path $PSScriptRoot 'dist'
 $null = New-Item -ItemType Directory -Force -Path $dist
 $references = 'System.Windows.Forms.dll', 'System.Drawing.dll', 'System.Web.Extensions.dll' | ForEach-Object { '/r:' + (Join-Path $framework $_) }
+$references += 'UIAutomationClient.dll', 'UIAutomationTypes.dll', 'WindowsBase.dll' | ForEach-Object { '/r:' + (Join-Path (Join-Path $framework 'WPF') $_) }
 $files = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'release-files.txt'))
 $app = @($files | Where-Object { $_ -like 'src/*.cs' } | ForEach-Object { Join-Path $PSScriptRoot $_ })
 $common = @('/nologo', '/platform:x64', '/optimize+', '/codepage:65001', '/warn:4') + @($references)

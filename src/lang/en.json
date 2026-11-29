@@ -1,4 +1,5 @@
 {
+  "TaskViewSelection": "In Task View, press the side button again to switch to the window under the pointer",
   "AppName": "DesktopShortcutRemap",
   "Pause": "Pause remapping",
   "Startup": "Start at sign-in",
@@ -37,7 +38,7 @@
   "Edit": "Edit",
   "Delete": "Delete",
   "Defaults": "Restore defaults",
-  "ConfirmDefaults": "Replace your mappings with the 11 default rules?",
+  "ConfirmDefaults": "Replace your mappings with the 12 default rules?",
   "DefaultsTitle": "Restore default mappings",
   "AddMapping": "Add mapping",
   "EditMapping": "Edit mapping",

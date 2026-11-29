@@ -27,6 +27,7 @@ src/MappingRules.cs
 src/Program.cs
 src/RemapStateMachine.cs
 src/Settings.cs
+src/TaskViewSelection.cs
 src/Ui.cs
 src/lang/en.json
 src/lang/zh-CN.json
@@ -34,5 +35,6 @@ tests/AltOutputSmoke.cs
 tests/GameSettingsSmoke.cs
 tests/InputTests.cs
 tests/PolicyTests.cs
+tests/TaskViewSmoke.cs
 tests/TestRunner.cs
 tools/BuildIcon.cs
