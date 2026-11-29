@@ -1,0 +1,18 @@
+name: 提出功能需求
+description: 描述希望支持的快捷操作、游戏平台或使用体验
+title: "[建议] "
+body:
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 使用场景
+      placeholder: 我在……时，需要……
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 希望怎样操作，得到什么结果？
+      description: 可以给出一组示例映射，或注明希望支持的游戏平台。
+    validations:
+      required: true

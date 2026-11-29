@@ -1,0 +1,33 @@
+name: 报告问题
+description: 映射、游戏识别、托盘或自启未按预期工作
+title: "[问题] "
+body:
+  - type: input
+    id: environment
+    attributes:
+      label: 运行环境
+      description: 填写应用版本或提交号，以及 Windows 版本。
+      placeholder: 例如 Windows 11 24H2，应用版本……
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 如何复现
+      description: 写出触发键、输出、前台应用和操作顺序。鼠标侧键可用 Mouse4 或 Mouse5 表示。
+      placeholder: |
+        规则为 Mouse4 → Ctrl+Shift+T
+        打开浏览器，然后……
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期结果和实际结果
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充信息（可选）
+      description: 如果与游戏有关，请注明启动器和窗口模式。上传前请遮盖截图或诊断中的用户名、个人目录和其他私人信息。
