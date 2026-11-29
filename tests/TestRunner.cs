@@ -10,6 +10,12 @@ namespace DesktopShortcutRemap
             try
             {
                 Ui.Apply(Ui.English);
+                if (Array.IndexOf(args, "--alt-output") >= 0)
+                {
+                    AltOutputSmoke.Run();
+                    Console.WriteLine("Window received Ctrl+A, Ctrl+X, Ctrl+N, plain X, plain N.");
+                    return 0;
+                }
                 InputTests.Run();
                 Console.WriteLine("Input tests passed.");
                 if (Array.IndexOf(args, "--input") >= 0) return 0;

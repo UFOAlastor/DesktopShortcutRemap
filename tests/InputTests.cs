@@ -16,6 +16,7 @@ namespace DesktopShortcutRemap
             SideButtonsPairIndependently();
             ModifierRulesAndQueuedWork();
             MissedAltReleasePassesOrdinaryKeys();
+            ConsecutiveAltShortcuts();
             MappingPersistence();
             ShortcutBatches();
             InjectedFlagsAndNativeLayout();
@@ -102,6 +103,44 @@ namespace DesktopShortcutRemap
                 Require(!state.ConfirmPressModifiers(Modifiers.None, null), "mouse press clears a missed release");
                 Require(state.ConfirmPressModifiers(Modifiers.None, null), "next bare mouse press qualifies");
             }
+        }
+
+        private static void ConsecutiveAltShortcuts()
+        {
+            var state = new RemapStateMachine(Modifiers.None, vk => false);
+            var rules = new MappingTable(MappingRule.Defaults(2));
+            var alt = Modifiers.LeftAlt;
+            state.ObserveHookModifier(alt, true, 100);
+            Require(state.ConfirmPressModifiers(alt, true), "first Alt+A before raw input is delivered");
+            state.ObserveDeviceAlt(alt, true, 100);
+            foreach (var key in new[] { PressKey.A, PressKey.X, PressKey.N })
+            {
+                Require(state.IsFirstDown(key, true) && state.ConfirmPressModifiers(Modifiers.None, false),
+                    "a device-held Alt survives a logical Alt lift on " + key);
+                var output = rules.Find(key, state.Physical);
+                Require(output.Key == (int)key && output.OutputModifiers(state.HeldForOutput(Modifiers.None)) == Modifiers.LeftControl,
+                    "one Ctrl shortcut on " + key);
+                Require(state.ObservePress(key, true, true) && !state.IsFirstDown(key, true)
+                    && state.ObservePress(key, false, false), "down, repeat and up stay paired");
+            }
+            Require(!state.ConfirmPressModifiers(alt | Modifiers.LeftControl, true), "unrelated modifiers still veto mapping");
+            state.ObserveHookModifier(alt, false, 120);
+            state.ObserveDeviceAlt(alt, true, 100);
+            Require(!state.ConfirmPressModifiers(alt, true) && state.HeldForOutput(alt) == Modifiers.None,
+                "real Alt up wins over a delayed make and stale logical Alt");
+            foreach (var key in new[] { PressKey.X, PressKey.N })
+                Require(state.ConfirmPressModifiers(Modifiers.None, false) && rules.Find(key, state.Physical) == null,
+                    "typing after release stays plain");
+            state.ObserveHookModifier(alt, true, 150);
+            state.ObserveDeviceAlt(alt, true, 150);
+            state.ObserveDeviceAlt(alt, false, 120);
+            Require(state.ConfirmPressModifiers(Modifiers.None, false), "a queued older break cannot end a new hold");
+            state.ObserveDeviceAlt(alt, false, 160);
+            Require(state.Physical == Modifiers.None, "device break ends a hold even when the hook missed the up");
+            state.ObserveHookModifier(alt, true, 190);
+            state.ObserveDeviceAlt(alt, true, 190);
+            state.ResetAlt();
+            Require(!state.ConfirmPressModifiers(alt, true), "desktop switch or disconnect invalidates device evidence");
         }
 
         private static void MappingPersistence()

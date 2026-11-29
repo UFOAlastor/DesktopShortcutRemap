@@ -16,6 +16,7 @@ docs/images/mappings.en.png
 docs/images/mappings.png
 install.ps1
 release-files.txt
+src/AltDeviceInput.cs
 src/AssemblyInfo.cs
 src/ForegroundPolicy.cs
 src/GameLibrary.cs
@@ -29,6 +30,7 @@ src/Settings.cs
 src/Ui.cs
 src/lang/en.json
 src/lang/zh-CN.json
+tests/AltOutputSmoke.cs
 tests/GameSettingsSmoke.cs
 tests/InputTests.cs
 tests/PolicyTests.cs

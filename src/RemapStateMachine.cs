@@ -30,6 +30,9 @@ namespace DesktopShortcutRemap
         private static readonly bool[] KeyboardKeys = Chord.SupportedKeyboard();
         private readonly PressState[] presses = new PressState[(int)PressKey.MouseRight + 1];
         private Modifiers physical;
+        private const Modifiers AltKeys = Modifiers.LeftAlt | Modifiers.RightAlt;
+        private Modifiers deviceAlt;
+        private readonly int[] altDownTime = new int[2];
 
         internal static bool IsKeyboardKey(int vk)
         {
@@ -77,19 +80,50 @@ namespace DesktopShortcutRemap
             Modifiers changed = next ^ physical;
             if (changed == Modifiers.None) return;
             physical = next;
+            deviceAlt &= physical;
             modifierVersion++;
             for (int bit = 0; bit < lastChange.Length; bit++)
                 if ((changed & (Modifiers)(1 << bit)) != 0) lastChange[bit] = modifierVersion;
         }
 
+        internal void ObserveHookModifier(Modifiers modifier, bool down, int time)
+        {
+            if (down && (modifier & AltKeys) != 0 && (physical & modifier) == 0)
+                altDownTime[modifier == Modifiers.LeftAlt ? 0 : 1] = time;
+            ObserveModifier(modifier, down);
+        }
+
+        internal void ObserveDeviceAlt(Modifiers side, bool down, int time)
+        {
+            // WM_INPUT can arrive after the hook has already seen a newer press.
+            if ((physical & side) == 0 || unchecked(time - altDownTime[side == Modifiers.LeftAlt ? 0 : 1]) < 0) return;
+            if (down) deviceAlt |= side;
+            else if ((deviceAlt & side) != 0) ObserveModifier(side, false);
+        }
+
+        internal void ResetAlt()
+        {
+            ObserveModifier(AltKeys, false);
+        }
+
+        internal Modifiers HeldForOutput(Modifiers logical)
+        {
+            return physical & (logical | deviceAlt);
+        }
+
         internal bool ConfirmPressModifiers(Modifiers logical, bool? eventAltDown)
         {
             Modifiers observed = physical;
-            // A release can be missed across desktops. Forget stale bits, but never
-            // promote an injected or otherwise unobserved down into a physical press.
-            ObserveModifier(observed & ~logical, false);
-            bool altHeld = (observed & (Modifiers.LeftAlt | Modifiers.RightAlt)) != 0;
-            return observed == logical && (!eventAltDown.HasValue || eventAltDown.Value == altHeld);
+            // Our own shortcut temporarily lifts Alt in Windows. Only a device make
+            // corroborating this same physical press can override a missing logical Alt.
+            Modifiers confirmed = logical | deviceAlt;
+            Modifiers observedAlt = observed & AltKeys;
+            if (eventAltDown == true && (confirmed & AltKeys) == 0
+                && (observedAlt == Modifiers.LeftAlt || observedAlt == Modifiers.RightAlt))
+                confirmed |= observedAlt;
+            ObserveModifier(observed & ~confirmed, false);
+            bool altHeld = (observed & AltKeys) != 0;
+            return observed == confirmed && (deviceAlt != 0 || !eventAltDown.HasValue || eventAltDown.Value == altHeld);
         }
 
         internal bool CanDispatch(Modifiers source, Modifiers logical, ulong originalVersion)

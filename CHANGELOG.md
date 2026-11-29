@@ -4,7 +4,7 @@
 
 ### 中文
 
-- 修复松开 Alt 后普通字母仍可能触发快捷键的问题。例如，松开左 Alt 后单按 A 可以正常输入，不会因上一次按键残留的状态触发全选。
+- 按住左 Alt 可以连续使用快捷键，例如先按 A 全选，再按 X 剪切。松开左 Alt 后，单按 X 或 N 恢复为普通输入。
 - Steam 版 Wallpaper Engine 现在显示在「自动排除」列表中，默认启用改键。可选中它并停用改键，选择会在下次启动时保留。
 - 界面支持简体中文和英语，可在托盘菜单中切换。映射编辑器也会提示如何录入单键，例如用 F8 复制。
 
@@ -12,7 +12,7 @@
 
 ### English
 
-- Fixed an issue where typing after releasing Alt could still trigger a shortcut. For example, pressing A after releasing left Alt now types the letter when a stale Alt state would previously have triggered Select All.
+- Keep left Alt held to use consecutive shortcuts, such as A to select all followed by X to cut. Release left Alt to type X or N normally.
 - The Steam version of Wallpaper Engine now appears in Automatic exclusions with remapping enabled by default. You can turn it off for that folder, and the choice is saved across restarts.
 - Switch between Simplified Chinese and English from the tray menu. The mapping editor now explains how to record a single key, such as F8 for Copy.
 

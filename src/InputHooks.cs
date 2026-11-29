@@ -17,6 +17,9 @@ namespace DesktopShortcutRemap
         private const ushort VkLControl = 0xA2, VkRControl = 0xA3, VkLAlt = 0xA4, VkRAlt = 0xA5;
         private const ushort MenuMask = 0xE8; // Unassigned VK; masks a restored Alt press without typing a character.
         private const uint ExtendedFlag = 1, KeyUpFlag = 2, HookAltDown = 0x20;
+        private const uint ShortcutTag = 0x44535230, RestoreTag = ShortcutTag + 1;
+
+        internal static bool IsShortcutTag(uint tag) { return tag == ShortcutTag || tag == RestoreTag; }
 
         private readonly ForegroundPolicy policy;
         private readonly object lifecycle = new object();
@@ -90,6 +93,7 @@ namespace DesktopShortcutRemap
         private void Run(ManualResetEvent ready)
         {
             IntPtr keyboard = IntPtr.Zero, mouse = IntPtr.Zero;
+            AltDeviceInput deviceInput = null;
             UIntPtr drainTimer = UIntPtr.Zero;
             int drainStart = 0;
             bool signaled = false;
@@ -103,6 +107,7 @@ namespace DesktopShortcutRemap
                 IntPtr module = GetModuleHandleW(null);
                 if (module == IntPtr.Zero) throw LastError("GetModuleHandle");
                 state = new RemapStateMachine(AsyncModifiers(), IsDown);
+                deviceInput = new AltDeviceInput(state);
                 keyboard = SetWindowsHookExW(KeyboardHook, keyboardProc, module, 0);
                 if (keyboard == IntPtr.Zero) throw LastError("SetWindowsHookExW (WH_KEYBOARD_LL)");
                 mouse = SetWindowsHookExW(MouseHook, mouseProc, module, 0);
@@ -130,6 +135,7 @@ namespace DesktopShortcutRemap
                     if (result == 0) break;
                     if (message.window == IntPtr.Zero && stopping && message.message == Timer && message.wParam == drainTimer) break;
                     if (message.window == IntPtr.Zero && !stopping && message.message == SendPending) DrainQueue();
+                    if (message.window != IntPtr.Zero) DispatchMessageW(ref message);
                 }
                 status = () => Ui.Get("Stopped");
             }
@@ -143,6 +149,7 @@ namespace DesktopShortcutRemap
                 if (drainTimer != UIntPtr.Zero) KillTimer(IntPtr.Zero, drainTimer);
                 if (mouse != IntPtr.Zero) UnhookWindowsHookEx(mouse);
                 if (keyboard != IntPtr.Zero) UnhookWindowsHookEx(keyboard);
+                if (deviceInput != null) deviceInput.Dispose();
                 Array.Clear(queue, 0, queue.Length);
                 if (!signaled) ready.Set();
             }
@@ -167,8 +174,14 @@ namespace DesktopShortcutRemap
                 else
                 {
                     Modifiers modifier = GetModifier(vk, data, (flags & ExtendedFlag) != 0);
-                    if (modifier != Modifiers.None) state.ObserveModifier(modifier, down);
+                    if (modifier != Modifiers.None) state.ObserveHookModifier(modifier, down, Marshal.ReadInt32(data, 12));
                 }
+            }
+            else if (down && Marshal.ReadIntPtr(data, 16) == new IntPtr(RestoreTag))
+            {
+                // A physical up may have reached the hook after we built the batch.
+                Modifiers modifier = GetModifier(Marshal.ReadInt32(data), data, (flags & ExtendedFlag) != 0);
+                if ((state.Physical & modifier) == 0) return new IntPtr(1);
             }
             return CallNextHookEx(IntPtr.Zero, code, message, data);
         }
@@ -252,14 +265,15 @@ namespace DesktopShortcutRemap
             if (Paused || stopping || Mappings != pending.Table || !policy.StillAllowed(pending.Target)) return;
             Modifiers logical = AsyncModifiers();
             if (!state.CanDispatch(pending.Source, logical, pending.Version)) return;
-            Modifiers held = state.Physical & logical;
-            int length = shortcut.Build(key, held, logical, pending.Output.OutputModifiers(held));
+            Modifiers held = state.HeldForOutput(logical);
+            Modifiers initial = held | logical;
+            int length = shortcut.Build(key, held, initial, pending.Output.OutputModifiers(held));
             int sent = shortcut.Send(length, inputSize);
             if (sent == length) { status = Running; return; }
             ReportSendError();
             if (sent > 0)
             {
-                length = shortcut.Recover(sent, logical, held & state.Physical, key);
+                length = shortcut.Recover(sent, initial, held & state.Physical, key);
                 if (length > 0) shortcut.Send(length, inputSize);
             }
         }
@@ -280,16 +294,16 @@ namespace DesktopShortcutRemap
                 return (int)SendInput((uint)length, batch, size);
             }
 
-            private void AddStroke(ref int length, int key, bool up)
+            private void AddStroke(ref int length, int key, bool up, bool restore = false)
             {
                 Steps[length] = new StrokeStep { Key = key, Up = up };
-                batch[length++] = MakeInput(key, up);
+                batch[length++] = MakeInput(key, up, restore);
             }
 
-            private void ChangeModifiers(ref int length, Modifiers mask, bool up)
+            private void ChangeModifiers(ref int length, Modifiers mask, bool up, bool restore = false)
             {
                 for (int bit = 0; bit < ModifierKeys.Length; bit++)
-                    if (((int)mask & (1 << bit)) != 0) AddStroke(ref length, ModifierKeys[bit], up);
+                    if (((int)mask & (1 << bit)) != 0) AddStroke(ref length, ModifierKeys[bit], up, restore);
             }
 
             private void MaskMenu(ref int length, Modifiers mask)
@@ -306,14 +320,15 @@ namespace DesktopShortcutRemap
                 // Lift it if needed, but only restore modifiers that are actually held.
                 Modifiers lift = initial & ~desired;
                 Modifiers add = desired & ~initial;
-                ChangeModifiers(ref length, add, false);
                 MaskMenu(ref length, lift);
                 ChangeModifiers(ref length, lift, true);
+                ChangeModifiers(ref length, add, false);
                 AddStroke(ref length, key, false);
                 AddStroke(ref length, key, true);
-                ChangeModifiers(ref length, lift & physical, false);
-                MaskMenu(ref length, lift & physical);
                 ChangeModifiers(ref length, desired & ~physical, true);
+                Modifiers restore = physical & ~desired;
+                ChangeModifiers(ref length, restore, false, true);
+                MaskMenu(ref length, restore);
                 return length;
             }
 
@@ -340,9 +355,10 @@ namespace DesktopShortcutRemap
                 if (outputDown) AddStroke(ref length, outputKey, true);
                 if (maskDown) AddStroke(ref length, MenuMask, true);
                 Modifiers restore = physical & ~current, release = current & ~physical;
-                ChangeModifiers(ref length, restore, false);
-                MaskMenu(ref length, restore | release);
+                MaskMenu(ref length, release);
                 ChangeModifiers(ref length, release, true);
+                ChangeModifiers(ref length, restore, false, true);
+                MaskMenu(ref length, restore);
                 return length;
             }
 
@@ -373,7 +389,7 @@ namespace DesktopShortcutRemap
             return new Win32Exception(error, Ui.Format("NativeError", operation, error));
         }
 
-        private static NativeInput MakeInput(int key, bool up)
+        private static NativeInput MakeInput(int key, bool up, bool restore)
         {
             if (key >= 256)
             {
@@ -393,7 +409,21 @@ namespace DesktopShortcutRemap
             if (key == VkRAlt || key == VkRControl || key == VkLWin || key == VkRWin ||
                 key == 0x6F || (key >= 0x21 && key <= 0x28) || key == 0x2D || key == 0x2E ||
                 (key >= 0xAD && key <= 0xB3)) flags |= ExtendedFlag;
-            return new NativeInput { type = 1, payload = new InputUnion { keyboard = new KeyInput { vk = (ushort)key, flags = flags } } };
+            // Use the actual sided modifier scan code for lift and restore. In
+            // particular Windows must see the same left Alt key on both edges.
+            ushort scan = 0;
+            switch (key)
+            {
+                case VkLAlt: case VkRAlt: scan = 0x38; break;
+                case VkLControl: case VkRControl: scan = 0x1D; break;
+                case VkLShift: scan = 0x2A; break;
+                case VkRShift: scan = 0x36; break;
+                case VkLWin: scan = 0x5B; break;
+                case VkRWin: scan = 0x5C; break;
+            }
+            return new NativeInput { type = 1, payload = new InputUnion { keyboard = new KeyInput {
+                vk = scan == 0 ? (ushort)key : (ushort)0, scan = scan, flags = scan == 0 ? flags : flags | 0x08,
+                extraInfo = new UIntPtr(restore ? RestoreTag : ShortcutTag) } } };
         }
 
         private static bool IsDown(int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; }
@@ -497,6 +527,8 @@ namespace DesktopShortcutRemap
         private static extern IntPtr CallNextHookEx(IntPtr hook, int code, UIntPtr message, IntPtr data);
         [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
         private static extern int GetMessageW(out NativeMessage message, IntPtr window, uint min, uint max);
+        [DllImport("user32.dll", ExactSpelling = true)]
+        private static extern IntPtr DispatchMessageW(ref NativeMessage message);
         [DllImport("user32.dll", ExactSpelling = true)]
         [return: MarshalAs(UnmanagedType.Bool)] private static extern bool PeekMessageW(out NativeMessage message, IntPtr window, uint min, uint max, uint remove);
         [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
