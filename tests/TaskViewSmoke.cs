@@ -30,24 +30,13 @@ namespace DesktopShortcutRemap
             {
                 WaitForWindow(a, "A");
                 WaitForWindow(b, "B");
-                OpenView();
-                var host = GetForegroundWindow();
-                if (!TaskViewSelection.IsShellHost(host)) throw new Exception("Foreground is not the native Explorer host.");
-                var root = TaskViewSelection.Timeline(host);
-                if (root == null) throw new Exception("Cannot verify the active native Task View tree.");
-                var list = TaskViewSelection.Child(root, "SwitchItemListControl", ControlType.List);
-                var desktops = TaskViewSelection.Child(root, "DesktopsListScrollViewer", ControlType.Pane);
-                if (list == null || desktops == null) throw new Exception("Missing window or desktop list.");
-                var item = FindFixture(list, "A");
-                var other = FindFixture(list, "B");
-                Point center = Center(item.Current.BoundingRectangle);
-                Point otherCenter = Center(other.Current.BoundingRectangle);
+                var view = OpenView();
+                var host = view.Host;
+                Point center = Center(view.A);
                 Move(center);
                 Thread.Sleep(600);
                 if (GetForegroundWindow() != host) throw new Exception("Hover alone activated a window.");
-                var close = TaskViewSelection.Child(item, "CloseButton", ControlType.Button);
-                Console.WriteLine("Fixture bounds " + item.Current.BoundingRectangle + ", close " + close.Current.BoundingRectangle);
-                if (!Same(TaskViewSelection.Hit(root, center), item)) throw new Exception("Fixture A not identified.");
+                if (!Same(TaskViewSelection.Hit(view.Root, center), view.ItemA)) throw new Exception("Fixture A not identified.");
                 // The hosted runner is elevated. Restrict the fixture's authorization
                 // to this exact Explorer window and keep the installed input hooks real.
                 uint shellPid;
@@ -63,39 +52,33 @@ namespace DesktopShortcutRemap
                         new MappingRule { From = "F8", To = "Win+Tab" },
                         new MappingRule { From = "Mouse3", To = "RightWin+Tab" },
                         new MappingRule { From = "Ctrl", To = "Win+Tab" } });
-                    foreach (var excluded in new[] { Center(close.Current.BoundingRectangle), Center(desktops.Current.BoundingRectangle) })
+                    foreach (var excluded in new[] { Center(view.CloseA), Center(view.Desktops) })
                     {
                         Move(excluded);
-                        if (TaskViewSelection.Hit(root, excluded) != null) throw new Exception("Excluded control classified as a thumbnail.");
+                        if (TaskViewSelection.Hit(view.Root, excluded) != null) throw new Exception("Excluded control classified as a thumbnail.");
                         PressWinTab();
                         Thread.Sleep(600);
                         if (GetForegroundWindow() != host || a.HasExited) throw new Exception("Win+Tab selected an excluded control.");
                     }
 
-                    Move(otherCenter);
+                    Move(Center(view.B));
                     PressWinTab();
-                    WaitForActivation(b, a);
+                    WaitForActivation(host, b, a);
                     Console.WriteLine("Direct Win+Tab selected the second fixture.");
+                    bool selectA = true;
                     foreach (var output in new[] { rules.Find((PressKey)0x77, Modifiers.None),
                         rules.Find(PressKey.Middle, Modifiers.None), rules.FindTap(Modifiers.LeftControl) })
                     {
-                        if (InputHooks.AsyncModifiers() != Modifiers.None)
-                            throw new Exception("Windows retained a modifier after confirmation: " + InputHooks.AsyncModifiers());
-                        // Let Explorer finish closing its overlay after the new foreground
-                        // window is published, before exercising a separate open operation.
-                        Thread.Sleep(900);
-                        OpenView();
-                        host = GetForegroundWindow();
+                        view = OpenView();
+                        host = view.Host;
                         thread = GetWindowThreadProcessId(host, out shellPid);
-                        if (!TaskViewSelection.IsShellHost(host)) throw new Exception("Cannot reopen native Task View.");
                         target = new Target(host, shellPid, thread, 0);
-                        root = TaskViewSelection.Timeline(host);
-                        list = TaskViewSelection.Child(root, "SwitchItemListControl", ControlType.List);
-                        Move(Center(FindFixture(list, "A").Current.BoundingRectangle));
+                        Move(Center(selectA ? view.A : view.B));
                         var batch = new InputHooks.ShortcutBatch();
                         int length = batch.Build(output.Key, Modifiers.None, Modifiers.None, output.OutputModifiers(Modifiers.None));
                         if (hooks.SendBatch(batch, length) != length) throw new Exception("Mapped Win+Tab output failed.");
-                        WaitForActivation(a, b);
+                        WaitForActivation(host, selectA ? a : b, selectA ? b : a);
+                        selectA = !selectA;
                     }
                     Console.WriteLine("Keyboard, mouse and modifier-tap outputs each activated the pointed fixture.");
                 }
@@ -107,20 +90,31 @@ namespace DesktopShortcutRemap
             }
         }
 
-        private static void WaitForActivation(Process expected, Process other)
+        private static void WaitForActivation(IntPtr host, Process expected, Process other)
         {
             var elapsed = Stopwatch.StartNew();
+            var stable = new Stopwatch();
             uint pid;
+            bool visible;
+            Modifiers modifiers;
             do
             {
+                if (expected.HasExited || other.HasExited) throw new Exception("A fixture closed during selection.");
                 GetWindowThreadProcessId(GetForegroundWindow(), out pid);
-                if (pid == expected.Id) break;
-                Thread.Sleep(20);
-            } while (elapsed.ElapsedMilliseconds < 5000);
-            Thread.Sleep(250);
-            GetWindowThreadProcessId(GetForegroundWindow(), out pid);
-            if (pid != expected.Id || other.HasExited)
-                throw new Exception("Win+Tab failed to select and keep the pointed window active.");
+                int cloaked;
+                visible = IsWindowVisible(host)
+                    && (DwmGetWindowAttribute(host, 14 /* DWMWA_CLOAKED */, out cloaked, sizeof(int)) != 0 || cloaked == 0);
+                modifiers = InputHooks.AsyncModifiers();
+                if (pid == expected.Id && !visible && modifiers == Modifiers.None)
+                {
+                    stable.Start();
+                    if (stable.ElapsedMilliseconds >= 250) return;
+                }
+                else stable.Reset();
+                Thread.Sleep(40);
+            } while (elapsed.ElapsedMilliseconds < 6000);
+            throw new Exception("Task View did not finish selecting fixture " + expected.Id
+                + ". Foreground PID: " + pid + ", previous host visible: " + visible + ", modifiers: " + modifiers);
         }
 
         private static void WaitForWindow(Process process, string name)
@@ -145,7 +139,7 @@ namespace DesktopShortcutRemap
             foreach (AutomationElement item in list.FindAll(TreeScope.Children,
                 new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem)))
                 if (item.Current.Name.Contains("Task View fixture " + name)) return item;
-            throw new Exception("Fixture thumbnail missing: " + name);
+            return null;
         }
 
         private static Point Center(Rect r)
@@ -157,24 +151,65 @@ namespace DesktopShortcutRemap
         private static void Move(Point p)
         { if (!SetPhysicalCursorPos((int)p.X, (int)p.Y)) throw new Exception("Cannot move test cursor."); }
 
-        private static void OpenView()
+        private sealed class View
+        {
+            internal IntPtr Host;
+            internal AutomationElement Root, ItemA;
+            internal Rect A, B, CloseA, Desktops;
+
+            internal bool SameLayout(View other)
+            {
+                return other != null && Host == other.Host && A == other.A && B == other.B
+                    && CloseA == other.CloseA && Desktops == other.Desktops;
+            }
+        }
+
+        private static bool HasArea(Rect r) { return r.Width > 0 && r.Height > 0; }
+
+        private static View ReadView(out string stage)
+        {
+            stage = "Explorer foreground";
+            var host = GetForegroundWindow();
+            if (!TaskViewSelection.IsShellHost(host)) return null;
+            stage = "Task View tree";
+            var root = TaskViewSelection.Timeline(host);
+            if (root == null) return null;
+            stage = "window and desktop lists";
+            var list = TaskViewSelection.Child(root, "SwitchItemListControl", ControlType.List);
+            var desktops = TaskViewSelection.Child(root, "DesktopsListScrollViewer", ControlType.Pane);
+            if (list == null || desktops == null) return null;
+            stage = "both fixture thumbnails";
+            var a = FindFixture(list, "A");
+            var b = FindFixture(list, "B");
+            if (a == null || b == null || a.Current.IsOffscreen || b.Current.IsOffscreen) return null;
+            stage = "thumbnail and control bounds";
+            var close = TaskViewSelection.Child(a, "CloseButton", ControlType.Button);
+            if (close == null) return null;
+            var view = new View { Host = host, Root = root, ItemA = a, A = a.Current.BoundingRectangle,
+                B = b.Current.BoundingRectangle, CloseA = close.Current.BoundingRectangle,
+                Desktops = desktops.Current.BoundingRectangle };
+            if (!HasArea(view.A) || !HasArea(view.B) || !HasArea(view.CloseA) || !HasArea(view.Desktops)
+                || !view.A.IntersectsWith(view.CloseA) || host != GetForegroundWindow()) return null;
+            stage = "stable thumbnail and control bounds";
+            return view;
+        }
+
+        private static View OpenView()
         {
             PressWinTab();
             var elapsed = Stopwatch.StartNew();
+            View previous = null;
+            string stage;
             do
             {
-                var foreground = GetForegroundWindow();
-                if (TaskViewSelection.IsShellHost(foreground) && TaskViewSelection.Timeline(foreground) != null)
-                {
-                    // UIA can publish the list before the opening animation settles.
-                    Thread.Sleep(400);
-                    return;
-                }
+                View current = null;
+                try { current = ReadView(out stage); }
+                catch (ElementNotAvailableException) { stage = "Explorer replaced a UI Automation element"; }
+                if (current != null && current.SameLayout(previous)) return current;
+                previous = current;
                 Thread.Sleep(80);
             } while (elapsed.ElapsedMilliseconds < 6000);
-            var window = GetForegroundWindow();
-            throw new Exception("Opening Task View did not produce the shell tree. Foreground class: "
-                + (window == IntPtr.Zero ? "(none)" : AutomationElement.FromHandle(window).Current.ClassName)
+            throw new Exception("Task View did not become ready. Waiting for " + stage
                 + ", modifiers: " + InputHooks.AsyncModifiers());
         }
 
@@ -188,6 +223,8 @@ namespace DesktopShortcutRemap
         [DllImport("user32.dll")] private static extern bool SetPhysicalCursorPos(int x, int y);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string className, string title);
         [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
+        [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
         [DllImport("user32.dll")] private static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
     }
