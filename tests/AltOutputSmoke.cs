@@ -105,7 +105,7 @@ namespace DesktopShortcutRemap
                 int masksBefore = menuMaskUps;
                 syntheticAlt.Clear();
                 int length = batch.Build((int)PressKey.X, alt, alt, Modifiers.LeftControl);
-                if (batch.Send(length, 40) != length) throw new InvalidOperationException("Late restore batch failed.");
+                if (hooks.SendBatch(batch, length) != length) throw new InvalidOperationException("Late restore batch failed.");
                 // The X down reaches the window before Ctrl up and the guarded
                 // Alt restore. The final menu-mask up follows both in this batch.
                 WaitFor(() => received.Count == 6 && menuMaskUps >= masksBefore + 2);

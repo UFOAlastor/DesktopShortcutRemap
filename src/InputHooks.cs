@@ -291,20 +291,32 @@ namespace DesktopShortcutRemap
             Modifiers held = state.HeldForOutput(logical);
             Modifiers initial = held | logical;
             int length = shortcut.Build(key, held, initial, pending.Output.OutputModifiers(held));
-            int sent = shortcut.Send(length, inputSize);
+            int sent = SendBatch(shortcut, length);
             if (sent == length) { status = Running; return; }
-            ReportSendError();
             if (sent > 0)
             {
                 length = shortcut.Recover(sent, initial, held & state.Physical, key);
-                if (length > 0) shortcut.Send(length, inputSize);
+                if (length > 0) SendBatch(shortcut, length);
             }
+        }
+
+        internal int SendBatch(ShortcutBatch batch, int length)
+        {
+            int sent = batch.Send(length, inputSize);
+            if (sent != length) ReportSendError();
+            Modifiers restored = batch.AcceptedRestores(sent);
+            // SendInput accepting a batch does not establish that our hook saw
+            // its restore. Recheck on the hook thread after native submission.
+            if (restored != Modifiers.None)
+                PostThreadMessageW(threadId, ReleaseStaleRestore, new UIntPtr((uint)restored), IntPtr.Zero);
+            return sent;
         }
 
         internal struct StrokeStep
         {
             internal int Key;
             internal bool Up;
+            internal Modifiers Restore;
         }
 
         internal sealed class ShortcutBatch
@@ -317,16 +329,27 @@ namespace DesktopShortcutRemap
                 return (int)SendInput((uint)length, batch, size);
             }
 
-            private void AddStroke(ref int length, int key, bool up, bool restore = false)
+            internal Modifiers AcceptedRestores(int sent)
             {
-                Steps[length] = new StrokeStep { Key = key, Up = up };
-                batch[length++] = MakeInput(key, up, restore);
+                Modifiers restored = Modifiers.None;
+                for (int i = 0; i < sent; i++)
+                    restored |= Steps[i].Restore;
+                return restored;
+            }
+
+            private void AddStroke(ref int length, int key, bool up, Modifiers restore = Modifiers.None)
+            {
+                Steps[length] = new StrokeStep { Key = key, Up = up, Restore = restore };
+                batch[length++] = MakeInput(key, up, restore != Modifiers.None);
             }
 
             private void ChangeModifiers(ref int length, Modifiers mask, bool up, bool restore = false)
             {
                 for (int bit = 0; bit < ModifierKeys.Length; bit++)
-                    if (((int)mask & (1 << bit)) != 0) AddStroke(ref length, ModifierKeys[bit], up, restore);
+                {
+                    var side = (Modifiers)(1 << bit);
+                    if ((mask & side) != 0) AddStroke(ref length, ModifierKeys[bit], up, restore ? side : Modifiers.None);
+                }
             }
 
             private void MaskMenu(ref int length, Modifiers mask)
