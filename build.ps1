@@ -13,8 +13,10 @@ $obj = Join-Path $PSScriptRoot 'obj'
 $null = New-Item -ItemType Directory -Force -Path $obj
 $ico = Join-Path $PSScriptRoot 'DesktopShortcutRemap.ico'
 $iconResource = "/resource:$ico,DesktopShortcutRemap.Icon"
+$license = Join-Path $PSScriptRoot 'LICENSE'
+$licenseResource = "/resource:$license,DesktopShortcutRemap.License"
 $exe = Join-Path $dist 'DesktopShortcutRemap.exe'
-& $csc @common /target:winexe /main:DesktopShortcutRemap.Program "/win32icon:$ico" $iconResource "/out:$exe" @app
+& $csc @common /target:winexe /main:DesktopShortcutRemap.Program "/win32icon:$ico" $iconResource $licenseResource "/out:$exe" @app
 if ($LASTEXITCODE -ne 0) { throw "App compilation failed: $LASTEXITCODE" }
 if ($Test -or $UiTest) {
     $sources = @($files | Where-Object { $_ -like 'tests/*.cs' } | ForEach-Object { Join-Path $PSScriptRoot $_ })

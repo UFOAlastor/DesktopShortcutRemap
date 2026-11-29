@@ -40,3 +40,5 @@
 要卸载，请关闭自启、退出程序并删除 EXE。设置保存在 `%LOCALAPPDATA%\DesktopShortcutRemap\settings.json`，可以保留以便下次使用。程序在本地处理输入，无需账号。
 
 从源码构建请参阅[构建说明](BUILD.md)。报告问题或提出功能建议请参阅[参与指南](CONTRIBUTING.md)。
+
+本项目采用 [MIT 许可证](LICENSE)。
