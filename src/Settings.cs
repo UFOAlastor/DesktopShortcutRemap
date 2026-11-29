@@ -135,11 +135,14 @@ namespace DesktopShortcutRemap
             }
         }
 
-        internal static void MigrateLegacy()
+        internal static void AdoptRegistration()
         {
             using (var key = Registry.CurrentUser.OpenSubKey(RunKey, true))
             {
                 if (key == null) return;
+                var current = key.GetValue(Name);
+                if (current != null && !String.Equals(current as string, Command, StringComparison.OrdinalIgnoreCase))
+                    key.SetValue(Name, Command, RegistryValueKind.String);
                 string command = key.GetValue(Product.LegacyName) as string;
                 if (command == null) return;
                 string previous = command.Trim('"');
@@ -148,8 +151,6 @@ namespace DesktopShortcutRemap
                 string oldDefault = Path.Combine(local, Product.LegacyName, Product.LegacyName + ".exe");
                 if (!String.Equals(previous, sameFolder, StringComparison.OrdinalIgnoreCase)
                     && !String.Equals(previous, oldDefault, StringComparison.OrdinalIgnoreCase)) return;
-                var current = key.GetValue(Name);
-                if (current != null && !String.Equals(current as string, Command, StringComparison.OrdinalIgnoreCase)) return;
                 using (var approval = Registry.CurrentUser.OpenSubKey(ApprovedKey, true))
                 {
                     var old = approval == null ? null : approval.GetValue(Product.LegacyName) as byte[];
@@ -165,11 +166,9 @@ namespace DesktopShortcutRemap
         {
             using (var key = Registry.CurrentUser.CreateSubKey(RunKey))
             {
-                object existing = key.GetValue(Name);
-                if (existing != null && !String.Equals(existing as string, Command, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException(Ui.Get("StartupConflict"));
                 if (enabled) key.SetValue(Name, Command, RegistryValueKind.String);
-                else key.DeleteValue(Name, false);
+                else if (String.Equals(key.GetValue(Name) as string, Command, StringComparison.OrdinalIgnoreCase))
+                    key.DeleteValue(Name, false);
             }
         }
     }

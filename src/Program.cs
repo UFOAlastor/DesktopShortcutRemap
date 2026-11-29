@@ -23,7 +23,7 @@ namespace DesktopShortcutRemap
 
             if (args.Length == 1 && args[0] == "--register-login")
             {
-                try { Startup.MigrateLegacy(); Startup.Set(true); }
+                try { Startup.AdoptRegistration(); Startup.Set(true); }
                 catch { Environment.ExitCode = 1; }
                 return;
             }
@@ -105,7 +105,7 @@ namespace DesktopShortcutRemap
         {
             settings = Settings.Load(out loadWarning);
             Ui.Apply(settings.Language);
-            try { Startup.MigrateLegacy(); }
+            try { Startup.AdoptRegistration(); }
             catch (Exception ex) { ShowError(ex); }
             policy = new ForegroundPolicy();
             policy.UpdateExclusions(settings.Exclusions, settings.DisabledAutoDirectories, settings.ForcedAutoExclusions);

@@ -1,5 +1,5 @@
 {
-  "TaskViewSelection": "In Task View, press the side button again to switch to the window under the pointer",
+  "TaskViewSelection": "In Task View, use Win+Tab again to switch to the window under the pointer",
   "AppName": "DesktopShortcutRemap",
   "Pause": "Pause remapping",
   "Startup": "Start at sign-in",
@@ -62,7 +62,6 @@
   "SameOutput": "The trigger and output are identical: {0}",
   "EmptySettings": "The settings file is empty.",
   "LoadWarning": "Settings could not be loaded. Remapping is paused. {0}",
-  "StartupConflict": "Another installation already uses this startup entry.",
   "SystemLanguage": "Use system language",
   "NotStarted": "Not started",
   "Running": "Running",

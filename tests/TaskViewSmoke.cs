@@ -48,36 +48,74 @@ namespace DesktopShortcutRemap
                 var close = TaskViewSelection.Child(item, "CloseButton", ControlType.Button);
                 Console.WriteLine("Fixture bounds " + item.Current.BoundingRectangle + ", close " + close.Current.BoundingRectangle);
                 if (!Same(TaskViewSelection.Hit(root, center), item)) throw new Exception("Fixture A not identified.");
-                var selection = new TaskViewSelection();
-                int fallback = 0;
-                Action ordinary = () => Interlocked.Increment(ref fallback);
-                foreach (var excluded in new[] { Center(close.Current.BoundingRectangle), Center(desktops.Current.BoundingRectangle) })
+                // The hosted runner is elevated. Restrict the fixture's authorization
+                // to this exact Explorer window and keep the installed input hooks real.
+                uint shellPid;
+                uint thread = GetWindowThreadProcessId(host, out shellPid);
+                var target = new Target(host, shellPid, thread, 0);
+                using (var hooks = new InputHooks(() => GetForegroundWindow() == host ? target : null,
+                    candidate => candidate == target && GetForegroundWindow() == host))
                 {
-                    Move(excluded);
-                    if (TaskViewSelection.Hit(root, excluded) != null) throw new Exception("Excluded control classified as a thumbnail.");
-                    selection.Confirm(host, excluded, () => true, ordinary);
-                    Thread.Sleep(500);
-                    if (GetForegroundWindow() != host || a.HasExited) throw new Exception("Side confirmation selected an excluded control.");
+                    hooks.TaskViewSelectionEnabled = true;
+                    hooks.Start();
+                    if (hooks.Status != Ui.Get("Running")) throw new Exception("Input hooks unavailable.");
+                    var rules = new MappingTable(new[] {
+                        new MappingRule { From = "F8", To = "Win+Tab" },
+                        new MappingRule { From = "Mouse3", To = "RightWin+Tab" },
+                        new MappingRule { From = "Ctrl", To = "Win+Tab" } });
+                    foreach (var excluded in new[] { Center(close.Current.BoundingRectangle), Center(desktops.Current.BoundingRectangle) })
+                    {
+                        Move(excluded);
+                        if (TaskViewSelection.Hit(root, excluded) != null) throw new Exception("Excluded control classified as a thumbnail.");
+                        PressWinTab();
+                        Thread.Sleep(600);
+                        if (GetForegroundWindow() != host || a.HasExited) throw new Exception("Win+Tab selected an excluded control.");
+                    }
+
+                    Move(otherCenter);
+                    PressWinTab();
+                    WaitForActivation(b, a);
+                    Console.WriteLine("Direct Win+Tab selected the second fixture.");
+                    foreach (var output in new[] { rules.Find((PressKey)0x77, Modifiers.None),
+                        rules.Find(PressKey.Middle, Modifiers.None), rules.FindTap(Modifiers.LeftControl) })
+                    {
+                        OpenView();
+                        host = GetForegroundWindow();
+                        thread = GetWindowThreadProcessId(host, out shellPid);
+                        if (!TaskViewSelection.IsShellHost(host)) throw new Exception("Cannot reopen native Task View.");
+                        target = new Target(host, shellPid, thread, 0);
+                        root = TaskViewSelection.Timeline(host);
+                        list = TaskViewSelection.Child(root, "SwitchItemListControl", ControlType.List);
+                        Move(Center(FindFixture(list, "A").Current.BoundingRectangle));
+                        var batch = new InputHooks.ShortcutBatch();
+                        int length = batch.Build(output.Key, Modifiers.None, Modifiers.None, output.OutputModifiers(Modifiers.None));
+                        if (hooks.SendBatch(batch, length) != length) throw new Exception("Mapped Win+Tab output failed.");
+                        WaitForActivation(a, b);
+                    }
+                    Console.WriteLine("Keyboard, mouse and modifier-tap outputs each activated the pointed fixture.");
                 }
-                Move(otherCenter);
-                selection.Confirm(host, otherCenter, () => true, ordinary);
-                var elapsed = Stopwatch.StartNew();
-                uint pid;
-                do
-                {
-                    GetWindowThreadProcessId(GetForegroundWindow(), out pid);
-                    if (pid == b.Id) break;
-                    Thread.Sleep(20);
-                } while (elapsed.ElapsedMilliseconds < 5000);
-                if (pid != b.Id || fallback != 0 || a.HasExited || TaskViewSelection.IsShellHost(GetForegroundWindow()))
-                    throw new Exception("Immediate side confirmation did not select fixture B. Fallback count: " + fallback);
-                Console.WriteLine("Hover alone kept Task View open. Confirmation immediately after moving selected fixture B.");
             }
             finally
             {
                 if (!a.HasExited) a.Kill();
                 if (!b.HasExited) b.Kill();
             }
+        }
+
+        private static void WaitForActivation(Process expected, Process other)
+        {
+            var elapsed = Stopwatch.StartNew();
+            uint pid;
+            do
+            {
+                GetWindowThreadProcessId(GetForegroundWindow(), out pid);
+                if (pid == expected.Id) break;
+                Thread.Sleep(20);
+            } while (elapsed.ElapsedMilliseconds < 5000);
+            Thread.Sleep(250);
+            GetWindowThreadProcessId(GetForegroundWindow(), out pid);
+            if (pid != expected.Id || other.HasExited)
+                throw new Exception("Win+Tab failed to select and keep the pointed window active.");
         }
 
         private static void WaitForWindow(Process process, string name)
@@ -116,9 +154,14 @@ namespace DesktopShortcutRemap
 
         private static void OpenView()
         {
+            PressWinTab();
+            Thread.Sleep(1500);
+        }
+
+        private static void PressWinTab()
+        {
             keybd_event(0x5B, 0x5B, 1, UIntPtr.Zero); keybd_event(9, 15, 0, UIntPtr.Zero);
             keybd_event(9, 15, 2, UIntPtr.Zero); keybd_event(0x5B, 0x5B, 3, UIntPtr.Zero);
-            Thread.Sleep(1500);
         }
 
         [DllImport("user32.dll")] private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);

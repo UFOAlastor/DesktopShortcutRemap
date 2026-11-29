@@ -40,6 +40,28 @@ jobs:
       - name: Exercise held and released Alt output in a Windows window
         shell: powershell
         run: .\obj\DesktopShortcutRemap.Tests.exe --alt-output
+      - name: Verify sign-in registration across installation folders
+        shell: powershell
+        run: |
+          $older = Join-Path $env:RUNNER_TEMP 'older install'
+          $newer = Join-Path $env:RUNNER_TEMP 'newer install'
+          $name = 'DesktopShortcutRemap'
+          $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          .\install.ps1 -InstallDir $older
+          .\install.ps1 -InstallDir $newer
+          $expected = '"' + (Join-Path $newer "$name.exe") + '"'
+          if ((Get-Item $runKey).GetValue($name) -ne $expected) { throw 'Upgrade did not replace the old sign-in path.' }
+          .\install.ps1 -Uninstall -InstallDir $older
+          if ((Get-Item $runKey).GetValue($name) -ne $expected) { throw 'Removing the old copy cleared the active entry.' }
+          Set-ItemProperty $runKey -Name $name -Value ('"' + (Join-Path $older "$name.exe") + '"')
+          $app = Start-Process (Join-Path $newer "$name.exe") -ArgumentList '--paused' -PassThru
+          try {
+            $deadline = [DateTime]::UtcNow.AddSeconds(15)
+            while ((Get-Item $runKey).GetValue($name) -ne $expected -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
+            if ((Get-Item $runKey).GetValue($name) -ne $expected) { throw 'Launching the moved copy did not update the active entry.' }
+          } finally { if (-not $app.HasExited) { $app.Kill(); $app.WaitForExit() } }
+          .\install.ps1 -Uninstall -InstallDir $newer
+          if ($null -ne (Get-Item $runKey).GetValue($name)) { throw 'Active sign-in entry not removed.' }
       - name: Save tested release files
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

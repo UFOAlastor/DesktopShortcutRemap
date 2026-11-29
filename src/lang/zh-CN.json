@@ -1,5 +1,5 @@
 {
-  "TaskViewSelection": "任务视图中，再按一次侧键切换到鼠标指向的窗口",
+  "TaskViewSelection": "任务视图中，再次触发 Win+Tab 时切换到鼠标指向的窗口",
   "AppName": "桌面快捷键映射",
   "Pause": "暂停改键",
   "Startup": "随 Windows 登录启动",
@@ -62,7 +62,6 @@
   "SameOutput": "触发键与输出相同：{0}",
   "EmptySettings": "配置为空。",
   "LoadWarning": "配置读取失败，已暂停映射：{0}",
-  "StartupConflict": "另一个安装位置已占用此启动项。",
   "SystemLanguage": "跟随系统",
   "NotStarted": "尚未启动",
   "Running": "正在运行",

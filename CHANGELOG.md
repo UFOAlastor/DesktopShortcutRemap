@@ -5,7 +5,8 @@
 ### 中文
 
 - 可用单按 Alt、Ctrl、Shift 或 Win 触发映射。默认新增左 Alt+B → Ctrl+B。
-- 在原生任务视图中，指向窗口再按一次侧键即可切换。可在映射页单独关闭。
+- 在原生任务视图中，指向窗口后再次触发 Win+Tab 即可切换，支持直接按键和键鼠映射。可在映射页单独关闭。
+- 更换安装目录后，运行新版会自动更新已有自启路径。
 - 按住左 Alt 可以连续使用快捷键，例如先按 A 全选，再按 X 剪切。松开左 Alt 后，单按 X 或 N 恢复为普通输入。
 - Steam 版 Wallpaper Engine 现在显示在「自动排除」列表中，默认启用改键。可选中它并停用改键，选择会在下次启动时保留。
 - 界面支持简体中文和英语，可在托盘菜单中切换。映射编辑器也会提示如何录入单键，例如用 F8 复制。
@@ -15,7 +16,8 @@
 ### English
 
 - Map a standalone Alt, Ctrl, Shift or Win press. The defaults now include left Alt+B → Ctrl+B.
-- Point to a window in Task View and press the side button again to switch. Toggle this in Mappings.
+- Point to a window in Task View and trigger Win+Tab again to switch using the shortcut itself or a mapped key or mouse button. Toggle this in Mappings.
+- Launching a moved installation updates an existing sign-in entry to the current path.
 - Keep left Alt held to use consecutive shortcuts, such as A to select all followed by X to cut. Release left Alt to type X or N normally.
 - The Steam version of Wallpaper Engine now appears in Automatic exclusions with remapping enabled by default. You can turn it off for that folder, and the choice is saved across restarts.
 - Switch between Simplified Chinese and English from the tray menu. The mapping editor now explains how to record a single key, such as F8 for Copy.

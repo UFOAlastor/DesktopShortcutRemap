@@ -2,7 +2,9 @@
 
 [简体中文](README.md) · **English**
 
-Customize keyboard shortcuts and mouse buttons in Windows desktop apps. When you switch to an excluded game, your keyboard and mouse keep their original controls. Supports Windows 11 x64 and runs without administrator privileges.
+Bring familiar Mac shortcuts to your Windows workday and keep your usual controls in games. Use left Alt beside the space bar for common Command shortcuts, such as left Alt+C to copy or left Alt+B for bold. To switch windows, point to a thumbnail in Task View and confirm with a shortcut.
+
+The app detects game folders from supported launchers. When an excluded game is in the foreground, it receives the original keyboard and mouse input. Return to your browser or editor and your shortcuts work again. Runs on Windows 11 x64 without administrator privileges.
 
 ## Getting started
 
@@ -31,7 +33,7 @@ Choose **Add**, enter a **Trigger** and an **Output**, then choose **Save**. Pic
 - **Each press produces one output.** Holding the trigger does not repeat the action. Assigning the unmodified left mouse button also takes over ordinary clicks and drags.
 - Double-click a rule to edit it or select it and choose **Delete**. You can remove every rule or use **Restore defaults**. The preset maps left Alt with A, X, C, V, Z, F, S, P, N, O and B to the corresponding Ctrl shortcuts, and mouse button 5 to Win+Tab.
 
-Side-button confirmation in Task View is enabled by default under **Mappings**. Press the side button mapped to Win+Tab to open Task View, point at a window thumbnail, then press the same button again to switch. You can confirm as soon as the pointer reaches the thumbnail. Moving or resting the pointer alone keeps Task View open. Confirming over a close button, empty space or a virtual desktop leaves the windows alone.
+Press **Win+Tab** to open Task View, point at a window thumbnail, then trigger **Win+Tab** again to switch immediately. Either time, use the keyboard shortcut itself or any keyboard or mouse button mapped to Win+Tab. Resting the pointer on a thumbnail keeps Task View open. Confirming over a close button, empty space or a virtual desktop leaves the windows alone. This option is on by default under **Mappings**.
 
 ## Game exclusions
 
@@ -43,7 +45,7 @@ Original input passes through while remapping is paused, while the foreground wi
 
 ## Sign-in and removal
 
-After enabling **Start at sign-in**, keep the executable in place. To move it, turn off the option first, start the executable from its new location, then enable it again. Run `DesktopShortcutRemap.exe --paused` to start with remapping paused.
+If **Start at sign-in** is enabled, launch the app once from its new location after moving or upgrading it. Future sign-ins will use that copy. Run `DesktopShortcutRemap.exe --paused` to start with remapping paused.
 
 To uninstall, turn off **Start at sign-in**, exit from the tray, and delete the executable. You can keep `%LOCALAPPDATA%\DesktopShortcutRemap\settings.json` for a future installation. Input is processed locally and no account is required.
 

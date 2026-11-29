@@ -9,12 +9,11 @@ $name = 'DesktopShortcutRemap'
 $command = '"' + $destination + '"'
 $registration = $null
 if (Test-Path -LiteralPath $runKey) { $registration = (Get-Item -LiteralPath $runKey).GetValue($name) }
-if ($registration -and $registration -ne $command) { throw "The startup name is already in use by another path: $registration" }
 if (Get-Process -Name @($name, 'DesktopGameRemap') -ErrorAction SilentlyContinue) { throw 'Exit DesktopShortcutRemap from the notification area before installing or uninstalling.' }
 if ($Uninstall) {
-    if ($registration) { Remove-ItemProperty -LiteralPath $runKey -Name $name -Confirm:$false }
+    if ($registration -eq $command) { Remove-ItemProperty -LiteralPath $runKey -Name $name -Confirm:$false }
     if (Test-Path -LiteralPath $destination) { Remove-Item -LiteralPath $destination -Confirm:$false }
-    'Removed the executable and its startup entry. User settings were kept.'
+    'Uninstalled this copy. User settings were kept.'
     return
 }
 $source = Join-Path $PSScriptRoot 'dist\DesktopShortcutRemap.exe'

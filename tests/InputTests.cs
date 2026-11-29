@@ -18,6 +18,11 @@ namespace DesktopShortcutRemap
             MissedAltReleasePassesOrdinaryKeys();
             ConsecutiveAltShortcuts();
             ModifierTaps();
+            Require(TaskViewSelection.IsWinTab(9, Modifiers.LeftWin) && TaskViewSelection.IsWinTab(9, Modifiers.RightWin),
+                "Either Windows key can confirm a selection");
+            Require(!TaskViewSelection.IsWinTab(9, Modifiers.None)
+                && !TaskViewSelection.IsWinTab(9, Modifiers.LeftWin | Modifiers.LeftShift)
+                && !TaskViewSelection.IsWinTab(65, Modifiers.LeftWin), "Other shortcuts pass through");
             MappingPersistence();
             ShortcutBatches();
             InjectedFlagsAndNativeLayout();

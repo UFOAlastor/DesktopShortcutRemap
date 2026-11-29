@@ -12,11 +12,10 @@ namespace DesktopShortcutRemap
         private const string HostClass = "XamlExplorerHostIslandWindow";
         private int busy;
 
-        internal static bool IsSideShortcut(PressKey key, Chord output, Modifiers source)
+        internal static bool IsWinTab(int key, Modifiers modifiers)
         {
-            if ((key != PressKey.X1 && key != PressKey.X2) || output.Key != 9) return false;
-            Modifiers modifiers = output.OutputModifiers(source);
-            return modifiers == Modifiers.LeftWin || modifiers == Modifiers.RightWin;
+            const Modifiers windows = Modifiers.LeftWin | Modifiers.RightWin;
+            return key == 9 && (modifiers & windows) != 0 && (modifiers & ~windows) == 0;
         }
 
         internal static bool IsShellHost(IntPtr window)
@@ -30,8 +29,8 @@ namespace DesktopShortcutRemap
             return shell != 0 && shell == host;
         }
 
-        // The low-level hook captures the point on button-down. All UIA work runs
-        // off the hook thread, and only in response to a side-button confirmation.
+        // The hook captures the pointer when Win+Tab is pressed. All UIA work runs
+        // off the hook thread, and only in response to a shortcut confirmation.
         internal void Confirm(IntPtr window, Point point, Func<bool> allowed, Action ordinaryShortcut)
         {
             if (Interlocked.CompareExchange(ref busy, 1, 0) != 0) return;

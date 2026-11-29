@@ -19,11 +19,17 @@ namespace DesktopShortcutRemap
         private const ushort VkLControl = 0xA2, VkRControl = 0xA3, VkLAlt = 0xA4, VkRAlt = 0xA5;
         private const ushort MenuMask = 0xE8; // Unassigned VK; masks a restored Alt press without typing a character.
         private const uint ExtendedFlag = 1, KeyUpFlag = 2, HookAltDown = 0x20;
-        private const uint ShortcutTag = 0x44535230, RestoreTag = ShortcutTag + 1, CleanupTag = ShortcutTag + 2;
+        private const uint ShortcutTag = 0x44535230, RestoreTag = ShortcutTag + 1, CleanupTag = ShortcutTag + 2, FallbackTag = ShortcutTag + 3;
 
-        internal static bool IsShortcutTag(uint tag) { return tag == ShortcutTag || tag == RestoreTag || tag == CleanupTag; }
+        internal static bool IsShortcutTag(uint tag) { return tag == ShortcutTag || tag == RestoreTag || tag == CleanupTag || tag == FallbackTag; }
 
-        private readonly ForegroundPolicy policy;
+        private readonly Func<Target> readAllowed;
+        private readonly Func<Target, bool> stillAllowed;
+        private static readonly Chord WinTab = Chord.Parse("Win+Tab");
+        private bool tabDown, consumeTab;
+        private Modifiers maskWinRelease;
+        private Modifiers deliveredModifiers;
+        private readonly NativeInput[] maskedRelease = new NativeInput[3];
         private readonly object lifecycle = new object();
         private readonly HookProc keyboardProc;
         private readonly HookProc mouseProc;
@@ -66,9 +72,12 @@ namespace DesktopShortcutRemap
         public string Status { get { return status(); } }
 
         public InputHooks(ForegroundPolicy policy)
+            : this(policy.ReadAllowed, policy.StillAllowed) { }
+
+        internal InputHooks(Func<Target> readAllowed, Func<Target, bool> stillAllowed)
         {
-            if (policy == null) throw new ArgumentNullException("policy");
-            this.policy = policy;
+            this.readAllowed = readAllowed;
+            this.stillAllowed = stillAllowed;
             keyboardProc = OnKeyboard;
             mouseProc = OnMouse;
         }
@@ -126,7 +135,9 @@ namespace DesktopShortcutRemap
                 threadId = GetCurrentThreadId();
                 IntPtr module = GetModuleHandleW(null);
                 if (module == IntPtr.Zero) throw LastError("GetModuleHandle");
-                state = new RemapStateMachine(AsyncModifiers(), IsDown);
+                deliveredModifiers = AsyncModifiers();
+                tabDown = IsDown(9);
+                state = new RemapStateMachine(deliveredModifiers, IsDown);
                 deviceInput = new AltDeviceInput(state);
                 keyboard = SetWindowsHookExW(KeyboardHook, keyboardProc, module, 0);
                 if (keyboard == IntPtr.Zero) throw LastError("SetWindowsHookExW (WH_KEYBOARD_LL)");
@@ -159,7 +170,7 @@ namespace DesktopShortcutRemap
                     {
                         Pending ordinary;
                         while (ordinaryShortcuts.TryDequeue(out ordinary))
-                            if (ordinary.SelectionGeneration == Interlocked.Read(ref selectionGeneration)) SendShortcut(ordinary);
+                            if (ordinary.SelectionGeneration == Interlocked.Read(ref selectionGeneration)) SendShortcut(ordinary, true);
                     }
                     if (message.window == IntPtr.Zero && message.message == ReleaseStaleRestore)
                     {
@@ -201,10 +212,11 @@ namespace DesktopShortcutRemap
                 return CallNextHookEx(IntPtr.Zero, code, message, data);
             // KBDLLHOOKSTRUCT starts with three consecutive DWORDs: vkCode, scanCode, flags.
             uint flags = unchecked((uint)Marshal.ReadInt32(data, 8));
+            int vk = Marshal.ReadInt32(data, 0);
+            Modifiers modifier = GetModifier(vk, Marshal.ReadInt32(data, 4), (flags & ExtendedFlag) != 0);
+            uint tag = unchecked((uint)Marshal.ReadInt32(data, 16));
             if (!RemapStateMachine.InjectedKeyboard(flags))
             {
-                int vk = Marshal.ReadInt32(data, 0);
-                Modifiers modifier = GetModifier(vk, Marshal.ReadInt32(data, 4), (flags & ExtendedFlag) != 0);
                 if (modifier != Modifiers.None)
                 {
                     if (HandleModifier(modifier, down, Marshal.ReadInt32(data, 12))) return new IntPtr(1);
@@ -218,12 +230,10 @@ namespace DesktopShortcutRemap
             }
             else
             {
-                uint tag = unchecked((uint)Marshal.ReadInt32(data, 16));
                 if (!IsShortcutTag(tag)) state.TapCandidate = Modifiers.None;
                 if (tag == RestoreTag || tag == CleanupTag)
                 {
-                    int vk = Marshal.ReadInt32(data);
-                    Modifiers side = GetModifier(vk, Marshal.ReadInt32(data, 4), (flags & ExtendedFlag) != 0);
+                    Modifiers side = modifier;
                     if (down && tag == RestoreTag && (state.Physical & side) == 0 && side != Modifiers.None)
                     {
                         // Cancel delivery and also balance the synthetic make in the
@@ -234,7 +244,62 @@ namespace DesktopShortcutRemap
                     if (!down && tag == CleanupTag && (state.Physical & side) != 0) return new IntPtr(1);
                 }
             }
+            // Observe the effective keyboard stream after ordinary remapping. This
+            // includes output from modifier taps, mouse mappings and keyboard drivers.
+            if (modifier != Modifiers.None)
+            {
+                deliveredModifiers = down ? deliveredModifiers | modifier : deliveredModifiers & ~modifier;
+                if (!down && (maskWinRelease & modifier) != 0)
+                {
+                    maskWinRelease &= ~modifier;
+                    // Windows saw Win down but not the consumed Tab. Balance the
+                    // release with a menu mask so it does not open Start.
+                    maskedRelease[0] = MakeInput(MenuMask, false, false);
+                    maskedRelease[1] = MakeInput(MenuMask, true, false);
+                    maskedRelease[2] = MakeInput(vk, true, false);
+                    uint sent = SendInput(3, maskedRelease, inputSize);
+                    if (sent == 3) return new IntPtr(1);
+                    if (sent == 1)
+                    {
+                        cleanup[0] = maskedRelease[1];
+                        SendInput(1, cleanup, inputSize);
+                    }
+                }
+            }
+            else if (vk == 9 && tag != FallbackTag && HandleTaskViewTab(down)) return new IntPtr(1);
             return CallNextHookEx(IntPtr.Zero, code, message, data);
+        }
+
+        private bool HandleTaskViewTab(bool down)
+        {
+            if (!down)
+            {
+                bool consumed = consumeTab;
+                consumeTab = tabDown = false;
+                return consumed;
+            }
+            if (tabDown) return consumeTab;
+            tabDown = true;
+            if (!active || stopping || Paused || !TaskViewSelectionEnabled
+                || !TaskViewSelection.IsWinTab(9, deliveredModifiers)) return false;
+            Target target = readAllowed();
+            NativePoint point;
+            if (target == null || !TaskViewSelection.IsShellHost(target.Window) || !GetPhysicalCursorPos(out point)) return false;
+
+            consumeTab = true;
+            maskWinRelease |= deliveredModifiers;
+            var pending = new Pending { Target = target, Table = Mappings, Source = deliveredModifiers, Key = (PressKey)9,
+                Version = state.OtherModifierVersion(deliveredModifiers), Output = WinTab,
+                SelectionGeneration = Interlocked.Read(ref selectionGeneration) };
+            selection.Confirm(target.Window, new Point(point.X, point.Y),
+                () => !stopping && !Paused && TaskViewSelectionEnabled && Mappings == pending.Table
+                    && pending.SelectionGeneration == Interlocked.Read(ref selectionGeneration) && stillAllowed(target),
+                delegate
+                {
+                    ordinaryShortcuts.Enqueue(pending);
+                    PostThreadMessageW(threadId, ResumeShortcut, UIntPtr.Zero, IntPtr.Zero);
+                });
+            return true;
         }
 
         private IntPtr OnMouse(int code, UIntPtr message, IntPtr data)
@@ -259,7 +324,7 @@ namespace DesktopShortcutRemap
                         break;
                     default: return CallNextHookEx(IntPtr.Zero, code, message, data);
                 }
-                if (!RemapStateMachine.InjectedMouse(unchecked((uint)Marshal.ReadInt32(data, 12))) && HandlePress(key, down, null, data))
+                if (!RemapStateMachine.InjectedMouse(unchecked((uint)Marshal.ReadInt32(data, 12))) && HandlePress(key, down))
                     return new IntPtr(1);
             }
             return CallNextHookEx(IntPtr.Zero, code, message, data);
@@ -275,7 +340,7 @@ namespace DesktopShortcutRemap
             {
                 var output = table.FindTap(side);
                 if (output == null || state.HasConsumedPress || AnotherKeyIsDown(side)) return false;
-                Target target = policy.ReadAllowed();
+                Target target = readAllowed();
                 if (target != null)
                 {
                     tap = new Pending { Target = target, Table = table, Output = output, Source = side };
@@ -284,7 +349,7 @@ namespace DesktopShortcutRemap
                 }
             }
             if (!finish || tap.Table != table || tapGeneration != Volatile.Read(ref pauseGeneration)
-                || !policy.StillAllowed(tap.Target) || (AsyncModifiers() & ~side) != 0
+                || !stillAllowed(tap.Target) || (AsyncModifiers() & ~side) != 0
                 || IsDown(PhysicalVk(tap.Output.Key))) return false;
 
             // The original down was delivered so chords work normally. Replace only
@@ -311,7 +376,7 @@ namespace DesktopShortcutRemap
             return false;
         }
 
-        private bool HandlePress(PressKey key, bool down, bool? eventAltDown = null, IntPtr mouseData = default(IntPtr))
+        private bool HandlePress(PressKey key, bool down, bool? eventAltDown = null)
         {
             bool queued = false;
             if (active && !stopping && !Paused && count < queue.Length && state.IsFirstDown(key, down))
@@ -321,7 +386,7 @@ namespace DesktopShortcutRemap
                 Chord output = table.Find(key, source);
                 if (state.ConfirmPressModifiers(AsyncModifiers(), eventAltDown) && output != null)
                 {
-                    Target target = policy.ReadAllowed();
+                    Target target = readAllowed();
                     if (target != null)
                     {
                         if (!wakePosted) wakePosted = PostThreadMessageW(threadId, SendPending, UIntPtr.Zero, IntPtr.Zero);
@@ -332,13 +397,6 @@ namespace DesktopShortcutRemap
                                 Key = key, Target = target, Version = state.OtherModifierVersion(source),
                                 Source = source, Table = table, Output = output
                             };
-                            if (TaskViewSelectionEnabled && mouseData != IntPtr.Zero && TaskViewSelection.IsSideShortcut(key, output, source)
-                                && TaskViewSelection.IsShellHost(target.Window))
-                            {
-                                pending.SelectInTaskView = true;
-                                pending.SelectionGeneration = Interlocked.Read(ref selectionGeneration);
-                                pending.Point = new Point(Marshal.ReadInt32(mouseData, 0), Marshal.ReadInt32(mouseData, 4));
-                            }
                             queue[(head + count) % queue.Length] = pending;
                             count++;
                             queued = true;
@@ -360,32 +418,22 @@ namespace DesktopShortcutRemap
                 head = (head + 1) % queue.Length;
                 count--;
                 if (Paused || Mappings != pending.Table) continue;
-                if (!pending.SelectInTaskView) SendShortcut(pending);
-                else if (state.CanDispatch(pending.Source, AsyncModifiers(), pending.Version))
-                {
-                    selection.Confirm(pending.Target.Window, pending.Point,
-                        () => !stopping && !Paused && TaskViewSelectionEnabled && Mappings == pending.Table
-                            && pending.SelectionGeneration == Interlocked.Read(ref selectionGeneration) && policy.StillAllowed(pending.Target),
-                        delegate
-                        {
-                            ordinaryShortcuts.Enqueue(pending);
-                            PostThreadMessageW(threadId, ResumeShortcut, UIntPtr.Zero, IntPtr.Zero);
-                        });
-                }
+                SendShortcut(pending);
             }
             wakePosted = false;
         }
 
-        private void SendShortcut(Pending pending)
+        private void SendShortcut(Pending pending, bool fallback = false)
         {
             int key = pending.Output.Key;
             if (key != (int)pending.Key && IsDown(PhysicalVk(key))) return;
-            if (Paused || stopping || Mappings != pending.Table || !policy.StillAllowed(pending.Target)) return;
+            if (Paused || stopping || Mappings != pending.Table || !stillAllowed(pending.Target)) return;
             Modifiers logical = AsyncModifiers();
             if (!state.CanDispatch(pending.Source, logical, pending.Version)) return;
             Modifiers held = state.HeldForOutput(logical);
             Modifiers initial = held | logical;
             int length = shortcut.Build(key, held, initial, pending.Output.OutputModifiers(held));
+            if (fallback) shortcut.TagTabFallback(length);
             int sent = SendBatch(shortcut, length);
             if (sent == length) { status = Running; return; }
             if (sent > 0)
@@ -422,6 +470,12 @@ namespace DesktopShortcutRemap
             internal int Send(int length, int size)
             {
                 return (int)SendInput((uint)length, batch, size);
+            }
+
+            internal void TagTabFallback(int length)
+            {
+                for (int i = 0; i < length; i++)
+                    if (Steps[i].Key == 9) batch[i].payload.keyboard.extraInfo = new UIntPtr(FallbackTag);
             }
 
             internal Modifiers AcceptedRestores(int sent)
@@ -604,9 +658,7 @@ namespace DesktopShortcutRemap
 
         private struct Pending
         {
-            public bool SelectInTaskView;
             public long SelectionGeneration;
-            public Point Point;
             public PressKey Key;
             public Target Target;
             public ulong Version;
@@ -614,6 +666,11 @@ namespace DesktopShortcutRemap
             public MappingTable Table;
             public Chord Output;
         }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NativePoint { internal int X, Y; }
+
+        [DllImport("user32.dll")] private static extern bool GetPhysicalCursorPos(out NativePoint point);
 
         [StructLayout(LayoutKind.Sequential)]
         private struct NativeMessage
