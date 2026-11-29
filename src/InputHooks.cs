@@ -30,7 +30,8 @@ namespace DesktopShortcutRemap
         private uint threadId;
         private volatile bool stopping;
         private bool disposed;
-        private volatile string status = "Not started";
+        private static readonly Func<string> Running = () => Ui.Get("Running");
+        private volatile Func<string> status = () => Ui.Get("NotStarted");
 
         // These fields are accessed only on the hook thread.
         private RemapStateMachine state;
@@ -39,7 +40,7 @@ namespace DesktopShortcutRemap
 
         public volatile bool Paused;
         internal volatile MappingTable Mappings = new MappingTable(MappingRule.Defaults(2));
-        public string Status { get { return status; } }
+        public string Status { get { return status(); } }
 
         public InputHooks(ForegroundPolicy policy)
         {
@@ -79,10 +80,10 @@ namespace DesktopShortcutRemap
                     if (!worker.Join(1000))
                     {
                         PostThreadMessageW(threadId, Quit, UIntPtr.Zero, IntPtr.Zero);
-                        if (!worker.Join(250)) status = "Input hook shutdown timed out";
+                        if (!worker.Join(250)) status = () => Ui.Get("StopTimeout");
                     }
                 }
-                if (worker == null) status = "Stopped";
+                if (worker == null) status = () => Ui.Get("Stopped");
             }
         }
 
@@ -95,7 +96,7 @@ namespace DesktopShortcutRemap
             try
             {
                 if (IntPtr.Size != 8 || inputSize != 40)
-                    throw new InvalidOperationException("An x64 process is required.");
+                    throw new InvalidOperationException(Ui.Get("X64Required"));
                 NativeMessage message;
                 PeekMessageW(out message, IntPtr.Zero, 0, 0, 0); // Create this thread's message queue.
                 threadId = GetCurrentThreadId();
@@ -103,12 +104,12 @@ namespace DesktopShortcutRemap
                 if (module == IntPtr.Zero) throw LastError("GetModuleHandle");
                 state = new RemapStateMachine(AsyncModifiers(), IsDown);
                 keyboard = SetWindowsHookExW(KeyboardHook, keyboardProc, module, 0);
-                if (keyboard == IntPtr.Zero) throw LastError("Keyboard hook");
+                if (keyboard == IntPtr.Zero) throw LastError("SetWindowsHookExW (WH_KEYBOARD_LL)");
                 mouse = SetWindowsHookExW(MouseHook, mouseProc, module, 0);
-                if (mouse == IntPtr.Zero) throw LastError("Mouse hook");
+                if (mouse == IntPtr.Zero) throw LastError("SetWindowsHookExW (WH_MOUSE_LL)");
 
                 active = true;
-                status = "Running";
+                status = Running;
                 signaled = true;
                 ready.Set();
                 while (true)
@@ -125,16 +126,16 @@ namespace DesktopShortcutRemap
                         if (unchecked(Environment.TickCount - drainStart) >= DrainMilliseconds) break;
                     }
                     int result = GetMessageW(out message, IntPtr.Zero, 0, 0);
-                    if (result < 0) throw LastError("Hook message loop");
+                    if (result < 0) throw LastError("GetMessageW");
                     if (result == 0) break;
                     if (message.window == IntPtr.Zero && stopping && message.message == Timer && message.wParam == drainTimer) break;
                     if (message.window == IntPtr.Zero && !stopping && message.message == SendPending) DrainQueue();
                 }
-                status = "Stopped";
+                status = () => Ui.Get("Stopped");
             }
             catch (Exception ex)
             {
-                status = "Input hooks unavailable: " + ex.Message;
+                status = () => Ui.Format("HooksUnavailable", ex.Message);
             }
             finally
             {
@@ -254,7 +255,7 @@ namespace DesktopShortcutRemap
             int length = shortcut.Build(key, physical, initial, pending.Output.OutputModifiers(physical));
             if (Paused || stopping || Mappings != pending.Table || !policy.StillAllowed(pending.Target)) return;
             int sent = shortcut.Send(length, inputSize);
-            if (sent == length) { status = "Running"; return; }
+            if (sent == length) { status = Running; return; }
             ReportSendError();
             if (sent > 0)
             {
@@ -363,14 +364,13 @@ namespace DesktopShortcutRemap
         private void ReportSendError()
         {
             int error = Marshal.GetLastWin32Error();
-            status = error == 0 ? "Windows did not accept the full input batch"
-                : "Windows did not accept the full input batch (error " + error + ")";
+            status = () => error == 0 ? Ui.Get("SendFailed") : Ui.Format("SendError", error);
         }
 
         private static Win32Exception LastError(string operation)
         {
             int error = Marshal.GetLastWin32Error();
-            return new Win32Exception(error, operation + " failed (error " + error + ").");
+            return new Win32Exception(error, Ui.Format("NativeError", operation, error));
         }
 
         private static NativeInput MakeInput(int key, bool up)

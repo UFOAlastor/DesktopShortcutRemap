@@ -43,7 +43,7 @@ namespace DesktopShortcutRemap
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show(ex.Message, "桌面快捷键映射", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show(ex.Message, Ui.Get("AppName"), MessageBoxButtons.OK, MessageBoxIcon.Error);
                     Environment.ExitCode = 1;
                 }
                 finally { instance.ReleaseMutex(); }
@@ -60,12 +60,13 @@ namespace DesktopShortcutRemap
         {
             try
             {
+                string warning;
+                var settings = Settings.Load(out warning);
+                Ui.Apply(settings.Language);
                 using (var trayImage = LoadIcon(SystemInformation.SmallIconSize))
                 using (var policy = new ForegroundPolicy())
                 using (var hooks = new InputHooks(policy))
                 {
-                    string warning;
-                    var settings = Settings.Load(out warning);
                     policy.UpdateExclusions(settings.Exclusions, settings.DisabledAutoDirectories);
                     hooks.Paused = true;
                     hooks.Start();
@@ -96,12 +97,14 @@ namespace DesktopShortcutRemap
         private readonly Icon trayImage;
         private readonly ContextMenuStrip menu;
         private readonly ToolStripMenuItem pause, startup;
+        private readonly LanguageMenu language;
         private GameSettingsForm settingsForm;
         private readonly string loadWarning;
 
         public TrayContext(bool startPaused)
         {
             settings = Settings.Load(out loadWarning);
+            Ui.Apply(settings.Language);
             try { Startup.MigrateLegacy(); }
             catch (Exception ex) { ShowError(ex); }
             policy = new ForegroundPolicy();
@@ -116,12 +119,19 @@ namespace DesktopShortcutRemap
             }
 
             menu = new ContextMenuStrip();
-            pause = Add("暂停改键", delegate { hooks.Paused = !hooks.Paused; UpdateTooltip(); });
-            startup = Add("随 Windows 登录启动", ToggleStartup);
+            pause = Add("Pause", delegate { hooks.Paused = !hooks.Paused; UpdateTooltip(); });
+            startup = Add("Startup", ToggleStartup);
             menu.Items.Add(new ToolStripSeparator());
-            Add("设置…", ShowGames);
+            Add("Settings", ShowGames);
+            language = new LanguageMenu(settings, settings.Save, delegate
+            {
+                UpdateMenu();
+                UpdateTooltip();
+                policy.Refresh();
+            });
+            menu.Items.Add(language);
             menu.Items.Add(new ToolStripSeparator());
-            Add("退出", ExitThread);
+            Add("Exit", ExitThread);
             menu.Opening += delegate { UpdateMenu(); };
 
             trayImage = Program.LoadIcon(SystemInformation.SmallIconSize);
@@ -129,20 +139,23 @@ namespace DesktopShortcutRemap
             icon.DoubleClick += delegate { ShowGames(); };
             UpdateTooltip();
             if (loadWarning != null)
-                icon.ShowBalloonTip(6000, "桌面快捷键映射", loadWarning, ToolTipIcon.Warning);
+                icon.ShowBalloonTip(6000, Ui.Get("AppName"), Ui.Format("LoadWarning", loadWarning), ToolTipIcon.Warning);
         }
 
-        private ToolStripMenuItem Add(string title, Action action)
+        private ToolStripMenuItem Add(string key, Action action)
         {
-            var item = new ToolStripMenuItem(title, null, delegate { action(); });
+            var item = new ToolStripMenuItem(Ui.Get(key), null, delegate { action(); }) { Tag = key };
             menu.Items.Add(item);
             return item;
         }
 
-        private void UpdateTooltip() { icon.Text = hooks.Paused ? "桌面快捷键映射（已暂停）" : "桌面快捷键映射"; }
+        private void UpdateTooltip() { icon.Text = hooks.Paused ? Ui.Get("PausedTitle") : Ui.Get("AppName"); }
 
         private void UpdateMenu()
         {
+            foreach (ToolStripItem item in menu.Items)
+                if (item.Tag is string) item.Text = Ui.Get((string)item.Tag);
+            language.Enabled = settingsForm == null;
             pause.Checked = hooks.Paused;
             try
             {
@@ -158,7 +171,7 @@ namespace DesktopShortcutRemap
             {
                 if (Startup.PointsHere() && Startup.DisabledByWindows())
                 {
-                    MessageBox.Show("Windows 已禁用该启动项。请在设置 → 应用 → 启动中重新打开。", "桌面快捷键映射");
+                    MessageBox.Show(Ui.Get("DisabledStartup"), Ui.Get("AppName"));
                     return;
                 }
                 Startup.Set(!Startup.PointsHere());
@@ -180,7 +193,7 @@ namespace DesktopShortcutRemap
 
         internal static void ShowError(Exception ex)
         {
-            MessageBox.Show(ex.Message, "桌面快捷键映射", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(ex.Message, Ui.Get("AppName"), MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
 
         protected override void ExitThreadCore()
@@ -200,6 +213,32 @@ namespace DesktopShortcutRemap
                 menu.Dispose();
             }
             base.Dispose(disposing);
+        }
+    }
+
+    internal sealed class LanguageMenu : ToolStripMenuItem
+    {
+        internal LanguageMenu(Settings settings, Action save, Action changed) : base("Language / 语言")
+        {
+            foreach (string code in new[] { Ui.SystemLanguage, Ui.Chinese, Ui.English })
+            {
+                var item = new ToolStripMenuItem { Tag = code, Checked = settings.Language == code };
+                item.Text = code == Ui.SystemLanguage ? Ui.Get("SystemLanguage") : code == Ui.Chinese ? "简体中文" : "English";
+                item.Click += delegate
+                {
+                    string previous = settings.Language;
+                    if (previous == code) return;
+                    settings.Language = code;
+                    try { save(); }
+                    catch (Exception ex) { settings.Language = previous; TrayContext.ShowError(ex); return; }
+                    Ui.Apply(code);
+                    foreach (ToolStripMenuItem choice in DropDownItems)
+                        choice.Checked = (string)choice.Tag == code;
+                    DropDownItems[0].Text = Ui.Get("SystemLanguage");
+                    changed();
+                };
+                DropDownItems.Add(item);
+            }
         }
     }
 
@@ -226,7 +265,7 @@ namespace DesktopShortcutRemap
             this.hooks = hooks;
             this.warning = warning;
             this.saveSettings = saveSettings ?? settings.Save;
-            Text = "桌面快捷键映射";
+            Text = Ui.Get("AppName");
             AutoScaleMode = AutoScaleMode.Dpi;
             Font = SystemFonts.MessageBoxFont;
             BackColor = SystemColors.Window;
@@ -235,7 +274,7 @@ namespace DesktopShortcutRemap
             MinimumSize = new Size(530, 390);
 
             var layout = NewLayout(2, 16);
-            var heading = new Label { Text = "桌面快捷键映射", AutoSize = true, Margin = new Padding(0, 0, 0, 12) };
+            var heading = new Label { Text = Ui.Get("AppName"), AutoSize = true, Margin = new Padding(0, 0, 0, 12) };
             heading.Font = new Font(Font.FontFamily, 16, FontStyle.Bold);
             heading.Disposed += delegate { heading.Font.Dispose(); };
             layout.Controls.Add(heading, 0, 0);
@@ -243,33 +282,33 @@ namespace DesktopShortcutRemap
             layout.Controls.Add(tabs, 0, 1);
             Controls.Add(layout);
 
-            var mappingTab = new TabPage("映射") { Padding = new Padding(8), UseVisualStyleBackColor = true };
+            var mappingTab = new TabPage(Ui.Get("Mappings")) { Padding = new Padding(8), UseVisualStyleBackColor = true };
             mappingTab.Controls.Add(new MappingPanel(settings, hooks, this.saveSettings));
             tabs.TabPages.Add(mappingTab);
-            var autoTab = new TabPage("自动排除") { Padding = new Padding(8), UseVisualStyleBackColor = true };
-            automatic.AccessibleName = "自动识别的游戏";
-            automaticPath.AccessibleName = "选中目录的完整路径";
+            var autoTab = new TabPage(Ui.Get("AutoExclusions")) { Padding = new Padding(8), UseVisualStyleBackColor = true };
+            automatic.AccessibleName = Ui.Get("DetectedGames");
+            automaticPath.AccessibleName = Ui.Get("SelectedPath");
             var autoLayout = NewLayout(4, 1);
-            allow = Button("对选中项启用改键", delegate { SetAutomaticExclusion(false); });
-            restore = Button("恢复自动排除", delegate { SetAutomaticExclusion(true); });
+            allow = Button(Ui.Get("AllowSelected"), delegate { SetAutomaticExclusion(false); });
+            restore = Button(Ui.Get("RestoreAuto"), delegate { SetAutomaticExclusion(true); });
             autoLayout.Controls.Add(automaticHint, 0, 0);
             autoLayout.Controls.Add(automatic, 0, 1);
             autoLayout.Controls.Add(automaticPath, 0, 2);
-            autoLayout.Controls.Add(Buttons(allow, restore, Button("刷新游戏库", delegate { policy.Refresh(); })), 0, 3);
+            autoLayout.Controls.Add(Buttons(allow, restore, Button(Ui.Get("Refresh"), delegate { policy.Refresh(); })), 0, 3);
             autoTab.Controls.Add(autoLayout);
             tabs.TabPages.Add(autoTab);
 
-            var manualTab = new TabPage("手动排除") { Padding = new Padding(8), UseVisualStyleBackColor = true };
-            exclusions.AccessibleName = "手动排除规则";
+            var manualTab = new TabPage(Ui.Get("ManualExclusions")) { Padding = new Padding(8), UseVisualStyleBackColor = true };
+            exclusions.AccessibleName = Ui.Get("ManualRules");
             var manualLayout = NewLayout(3, 1);
-            remove = Button("移除选中规则", RemoveSelected);
+            remove = Button(Ui.Get("RemoveSelected"), RemoveSelected);
             manualLayout.Controls.Add(manualHint, 0, 0);
             manualLayout.Controls.Add(exclusions, 0, 1);
-            manualLayout.Controls.Add(Buttons(Button("添加 EXE…", AddExecutable), Button("添加目录…", AddDirectory), remove), 0, 2);
+            manualLayout.Controls.Add(Buttons(Button(Ui.Get("AddExe"), AddExecutable), Button(Ui.Get("AddFolder"), AddDirectory), remove), 0, 2);
             manualTab.Controls.Add(manualLayout);
             tabs.TabPages.Add(manualTab);
 
-            var statusTab = new TabPage("状态") { Padding = new Padding(8), UseVisualStyleBackColor = true };
+            var statusTab = new TabPage(Ui.Get("Status")) { Padding = new Padding(8), UseVisualStyleBackColor = true };
             statusTab.Controls.Add(report);
             tabs.TabPages.Add(statusTab);
             automatic.SelectedIndexChanged += delegate { UpdateButtons(); };
@@ -334,15 +373,15 @@ namespace DesktopShortcutRemap
                 bool isDisabled = disabled.Contains(path);
                 string name = Path.GetFileName(path);
                 if (String.IsNullOrEmpty(name)) name = path;
-                string state = isDisabled ? "已放行" : "已排除";
-                if (!isDetected) state += " · 当前未检测到";
+                string state = isDisabled ? Ui.Get("Allowed") : Ui.Get("Excluded");
+                if (!isDetected) state += Ui.Get("NotDetected");
                 rows.Add(new RuleRow(path, false, isDisabled, state + "  |  " + name));
             }
             ReplaceRows(automatic, rows.ToArray());
-            automaticHint.Text = detected.Count == 0 ? "未发现游戏"
-                : "检测到 " + detected.Count + " 项";
+            automaticHint.Text = detected.Count == 0 ? Ui.Get("NoGames")
+                : Ui.Format("DetectedCount", detected.Count);
             string text = hooks.Status + Environment.NewLine + snapshot.Status;
-            if (warning != null) text = warning + Environment.NewLine + text;
+            if (warning != null) text = Ui.Format("LoadWarning", warning) + Environment.NewLine + text;
             if (!String.Equals(report.Text, text, StringComparison.Ordinal)) report.Text = text;
             UpdateButtons();
         }
@@ -353,12 +392,12 @@ namespace DesktopShortcutRemap
             foreach (var entry in PolicyPaths.Exclusions(settings.Exclusions))
             {
                 var row = new RuleRow(entry.Path, entry.FileOnly, false,
-                    (entry.FileOnly ? "程序  |  " : "目录  |  ") + entry.Path);
+                    (entry.FileOnly ? Ui.Get("Executable") : Ui.Get("Directory")) + "  |  " + entry.Path);
                 if (!rows.Exists(existing => existing.SameKey(row))) rows.Add(row);
             }
             ReplaceRows(exclusions, rows.ToArray());
-            manualHint.Text = rows.Count == 0 ? "暂无手动规则"
-                : "已添加 " + rows.Count + " 条规则";
+            manualHint.Text = rows.Count == 0 ? Ui.Get("NoManualRules")
+                : Ui.Format("ManualCount", rows.Count);
         }
 
         private static void ReplaceRows(ListBox list, RuleRow[] rows)
@@ -433,12 +472,12 @@ namespace DesktopShortcutRemap
 
         private void AddExecutable()
         {
-            using (var picker = new OpenFileDialog { Filter = "可执行文件 (*.exe)|*.exe", CheckFileExists = true })
+            using (var picker = new OpenFileDialog { Filter = Ui.Get("ExeFilter") + "|*.exe", CheckFileExists = true })
             {
                 if (picker.ShowDialog(this) != DialogResult.OK) return;
                 if (!picker.FileName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
                 {
-                    MessageBox.Show(this, "请选择一个 .exe 文件。", Text);
+                    MessageBox.Show(this, Ui.Get("ChooseExe"), Text);
                     return;
                 }
                 AddPath(picker.FileName);

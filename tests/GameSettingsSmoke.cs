@@ -4,6 +4,8 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Linq;
+using System.Globalization;
+using System.Web.Script.Serialization;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -19,12 +21,33 @@ namespace DesktopShortcutRemap
             try
             {
                 File.WriteAllText(Path.Combine(fixture, "example.item"), @"{""InstallLocation"":""C:\\ExampleGame""}");
-                CheckSettingsWindow(new GameLibrary(() => new string[0], fixture), screenshotDirectory);
+                Check(Ui.Resolve(null, new CultureInfo("zh-TW")) == Ui.Chinese &&
+                    Ui.Resolve("auto", new CultureInfo("de-DE")) == Ui.English &&
+                    Ui.Resolve(Ui.English, new CultureInfo("zh-CN")) == Ui.English, "System language selection");
+                var json = new JavaScriptSerializer();
+                var settings = json.Deserialize<Settings>("{}");
+                Check(settings.Language == Ui.SystemLanguage, "Existing settings follow the system language");
+                int saves = 0, changes = 0;
+                using (var menu = new LanguageMenu(settings, () => saves++, () => changes++))
+                {
+                    foreach (string code in new[] { Ui.Chinese, Ui.English })
+                    {
+                        var choice = menu.DropDownItems.OfType<ToolStripMenuItem>().Single(item => (string)item.Tag == code);
+                        choice.PerformClick();
+                        Check(choice.Checked && json.Deserialize<Settings>(json.Serialize(settings)).Language == code,
+                            "Tray selection and persisted language match");
+                        var output = screenshotDirectory == null ? null : Path.Combine(screenshotDirectory, code);
+                        CheckSettingsWindow(new GameLibrary(() => new string[0], fixture), output, code);
+                        Console.WriteLine("Settings UI passed for " + code);
+                    }
+                    menu.DropDownItems[0].PerformClick();
+                    Check(settings.Language == Ui.SystemLanguage && saves == 3 && changes == 3, "Restore system language");
+                }
             }
             finally { Directory.Delete(fixture, true); }
         }
 
-        private static void CheckSettingsWindow(GameLibrary library, string screenshotDirectory)
+        private static void CheckSettingsWindow(GameLibrary library, string screenshotDirectory, string code)
         {
             using (var policy = new ForegroundPolicy(library))
             using (var hooks = new InputHooks(policy))
@@ -43,9 +66,12 @@ namespace DesktopShortcutRemap
                 {
                     form.Show();
                     Application.DoEvents();
-                    Check(form.ControlBox && !Walk(form).OfType<Button>().Any(button => button.Text == "关闭"),
+                    Check(form.ControlBox && !Walk(form).OfType<Button>().Any(button => button.DialogResult == DialogResult.Cancel),
                         "Only the normal window close control is present.");
                     var tabs = Find<TabControl>(form);
+                    Check(tabs.TabPages[0].Text == (code == Ui.English ? "Mappings" : "映射")
+                        && form.Text == (code == Ui.English ? "DesktopShortcutRemap" : "桌面快捷键映射"),
+                        "Main window uses the selected language");
                     var mappings = Find<ListView>(tabs.TabPages[0]);
                     Check(tabs.SelectedIndex == 0 && mappings.Items.Count == 11, "Default tab shows the preset.");
                     Screenshot(form, screenshotDirectory, "mappings");
@@ -56,27 +82,27 @@ namespace DesktopShortcutRemap
                         if (dialog == null) return;
                         edit.Stop();
                         var fields = Walk(dialog).OfType<ComboBox>().ToArray();
-                        fields.Single(field => field.AccessibleName == "触发键").Text = "Ctrl+Mouse4";
-                        fields.Single(field => field.AccessibleName == "输出").Text = "F8";
+                        fields.Single(field => field.AccessibleName == Ui.Get("Trigger")).Text = "Ctrl+Mouse4";
+                        fields.Single(field => field.AccessibleName == Ui.Get("Output")).Text = "F8";
                         Screenshot(dialog, screenshotDirectory, "editor");
-                        Find<Button>(dialog, "保存").PerformClick();
+                        Find<Button>(dialog, Ui.Get("Save")).PerformClick();
                     };
                     using (edit)
                     {
                         edit.Start();
-                        Find<Button>(tabs.TabPages[0], "添加").PerformClick();
+                        Find<Button>(tabs.TabPages[0], Ui.Get("Add")).PerformClick();
                     }
                     Check(saves == 1 && mappings.Items.Count == 12 && settings.Mappings[11].To == "F8"
                         && hooks.Mappings.Find(PressKey.X1, Modifiers.RightControl).Key == 0x77,
                         "Saving a rule through the editor updates settings, the list, and the hook table.");
-                    Find<Button>(tabs.TabPages[0], "删除").PerformClick();
+                    Find<Button>(tabs.TabPages[0], Ui.Get("Delete")).PerformClick();
                     Check(saves == 2 && mappings.Items.Count == 11, "Removing the new mapping updates the active table.");
                     saves = 0;
                     tabs.SelectedIndex = 1;
                     var auto = Find<ListBox>(tabs.TabPages[1]);
                     var detail = Find<TextBox>(tabs.TabPages[1]);
-                    var allow = Find<Button>(tabs.TabPages[1], "对选中项启用改键");
-                    var restore = Find<Button>(tabs.TabPages[1], "恢复自动排除");
+                    var allow = Find<Button>(tabs.TabPages[1], Ui.Get("AllowSelected"));
+                    var restore = Find<Button>(tabs.TabPages[1], Ui.Get("RestoreAuto"));
                     Check(tabs.SelectedIndex == 1 && auto.Items.Count == snapshot.DetectedDirectories.Length && !allow.Enabled && !restore.Enabled,
                         "Automatic tab lists every discovered path and actions require selection.");
                     Check(auto.ClientSize.Height > 100, "Automatic list has visible row space.");
@@ -84,7 +110,7 @@ namespace DesktopShortcutRemap
                     string path = detail.Text;
                     Check(path.Length > 0 && allow.Enabled && !restore.Enabled, "Selection displays the path and enables allowing remapping.");
                     var selected = auto.SelectedItem;
-                    Find<Button>(form, "刷新游戏库").PerformClick();
+                    Find<Button>(form, Ui.Get("Refresh")).PerformClick();
                     for (int i = 0; i < 24; i++) { Thread.Sleep(50); Application.DoEvents(); }
                     Check(ReferenceEquals(selected, auto.SelectedItem), "Refresh does not rebuild an unchanged list or lose selection.");
                     allow.PerformClick();
@@ -97,13 +123,18 @@ namespace DesktopShortcutRemap
 
                     tabs.SelectedIndex = 2;
                     var manual = Find<ListBox>(tabs.TabPages[2]);
-                    var remove = Find<Button>(tabs.TabPages[2], "移除选中规则");
+                    var remove = Find<Button>(tabs.TabPages[2], Ui.Get("RemoveSelected"));
                     Check(manual.Items.Count == 1 && !remove.Enabled, "Manual tab lists the test rule.");
                     manual.SelectedIndex = 0;
                     Check(remove.Enabled, "Remove becomes enabled when a manual rule is selected.");
                     remove.PerformClick();
                     Check(saves == 3 && settings.Exclusions.Length == 0 && manual.Items.Count == 0 && !remove.Enabled,
                         "Removing the selected manual rule updates the view and settings.");
+                    tabs.SelectedIndex = 3;
+                    string status = Find<TextBox>(tabs.TabPages[3]).Text;
+                    Check(status.Contains(code == Ui.English ? "Not started" : "尚未启动")
+                        && status.Contains(code == Ui.English ? "Last library scan:" : "上次扫描："),
+                        "Hook and game library status use the selected language");
                     form.Close();
                 }
             }

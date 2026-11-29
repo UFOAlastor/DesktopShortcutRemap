@@ -32,7 +32,7 @@ namespace DesktopShortcutRemap
             this.findSteamRoots = findSteamRoots;
             this.additionalSources = additionalSources;
             this.epicManifestDirectory = epicManifestDirectory;
-            Status = "Game libraries have not been scanned yet.";
+            Status = Ui.Get("Unscanned");
         }
 
         public string[] Directories { get { return (string[])directories.Clone(); } }
@@ -43,8 +43,8 @@ namespace DesktopShortcutRemap
             var status = new List<string>();
             var activeLibraries = new HashSet<string>(PathComparer);
             try { steamRoots = findSteamRoots(); }
-            catch (Exception e) { status.Add(Failed("Steam discovery", e)); }
-            if (steamRoots.Length == 0) status.Add("Steam: no installation detected.");
+            catch (Exception e) { status.Add(Failed(Ui.Get("SteamDiscovery"), e)); }
+            if (steamRoots.Length == 0) status.Add(Ui.Get("NoSteam"));
 
             RemoveInactive(steamLibraries, new HashSet<string>(steamRoots, PathComparer));
             foreach (string root in steamRoots)
@@ -54,10 +54,10 @@ namespace DesktopShortcutRemap
                 try { steamLibraries[root] = ReadSteamLibraries(root); }
                 catch (FileNotFoundException e)
                 {
-                    if (steamLibraries.ContainsKey(root)) status.Add(Failed("Steam library list " + root, e));
-                    else status.Add("Steam " + root + ": no additional library list found; scanning the main library.");
+                    if (steamLibraries.ContainsKey(root)) status.Add(Failed(Ui.Format("SteamList", root), e));
+                    else status.Add(Ui.Format("SteamMainOnly", root));
                 }
-                catch (Exception e) { status.Add(Failed("Steam library list " + root, e)); }
+                catch (Exception e) { status.Add(Failed(Ui.Format("SteamList", root), e)); }
                 if (steamLibraries.TryGetValue(root, out libraries)) activeLibraries.UnionWith(libraries);
             }
 
@@ -70,7 +70,7 @@ namespace DesktopShortcutRemap
                 {
                     games = ReadSteamGames(library);
                     steamGames[library] = games;
-                    status.Add("Steam " + library + ": " + games.Length + " game director" + (games.Length == 1 ? "y." : "ies."));
+                    status.Add(Ui.Format("GameCount", "Steam " + library, games.Length));
                 }
                 catch (Exception e) { status.Add(Failed("Steam " + library, e)); }
                 if (steamGames.TryGetValue(library, out games)) result.UnionWith(games);
@@ -80,23 +80,23 @@ namespace DesktopShortcutRemap
             {
                 epicGames = ReadEpicGames(epicManifestDirectory);
                 epicScanned = true;
-                status.Add("Epic: " + epicGames.Length + " game director" + (epicGames.Length == 1 ? "y." : "ies."));
+                status.Add(Ui.Format("GameCount", "Epic", epicGames.Length));
             }
             catch (DirectoryNotFoundException e)
             {
-                status.Add(epicScanned ? Failed("Epic", e) : "Epic: local manifests directory not found.");
+                status.Add(epicScanned ? Failed("Epic", e) : Ui.Get("EpicMissing"));
             }
             catch (Exception e) { status.Add(Failed("Epic", e)); }
             result.UnionWith(epicGames);
             foreach (var source in additionalSources) source.Collect(result, status);
             directories = Sorted(result);
-            Status = "Last library scan: " + DateTime.Now.ToString("G", CultureInfo.CurrentCulture) +
+            Status = Ui.Format("LastScan", DateTime.Now.ToString("G", CultureInfo.CurrentCulture)) +
                 Environment.NewLine + String.Join(Environment.NewLine, status.ToArray());
         }
 
         private static string Failed(string source, Exception exception)
         {
-            return source + ": scan failed (" + exception.Message + "); previous results kept if available.";
+            return Ui.Format("SourceError", source, exception.Message);
         }
 
         private static void RemoveInactive(Dictionary<string, string[]> cache, HashSet<string> active)
@@ -141,7 +141,7 @@ namespace DesktopShortcutRemap
             var installed = key.GetValue(value) as string;
             if (String.IsNullOrEmpty(installed)) return;
             string root = PolicyPaths.Normalize(installed);
-            if (root == null) throw new InvalidDataException("Invalid registered Steam installation path.");
+            if (root == null) throw new InvalidDataException(Ui.Get("BadSteamRoot"));
             roots.Add(root);
         }
 
@@ -157,7 +157,7 @@ namespace DesktopShortcutRemap
                 var legacyPath = entry.Value as string;
                 var record = entry.Value as Dictionary<string, object>;
                 string directory = PolicyPaths.Normalize(record == null ? legacyPath : RequiredString(record, "path"));
-                if (directory == null) throw new InvalidDataException("Invalid Steam library path in " + path + ".");
+                if (directory == null) throw new InvalidDataException(Ui.Format("BadSteamLibrary", path));
                 libraries.Add(directory);
             }
             return Sorted(libraries);
@@ -176,10 +176,10 @@ namespace DesktopShortcutRemap
                 try
                 {
                     string relative = RequiredString(RequiredObject(ReadVdf(file), "AppState"), "installdir");
-                    if (Path.IsPathRooted(relative)) throw new InvalidDataException("Expected a relative install directory.");
+                    if (Path.IsPathRooted(relative)) throw new InvalidDataException(Ui.Get("RelativeGame"));
                     string game = PolicyPaths.Normalize(Path.Combine(common, relative));
                     if (game == null || !PolicyPaths.IsDescendant(game, common))
-                        throw new InvalidDataException("Install directory is outside steamapps\\common.");
+                        throw new InvalidDataException(Ui.Get("OutsideSteam"));
                     games.Add(game);
                 }
                 catch (Exception e) { throw new InvalidDataException(Path.GetFileName(file) + ": " + e.Message, e); }
@@ -197,11 +197,11 @@ namespace DesktopShortcutRemap
                 try
                 {
                     var manifest = serializer.DeserializeObject(ReadText(file)) as Dictionary<string, object>;
-                    if (manifest == null) throw new InvalidDataException("Expected an Epic manifest object.");
+                    if (manifest == null) throw new InvalidDataException(Ui.Get("BadEpicManifest"));
                     if (IsTrue(manifest, "bIsIncompleteInstall")) continue;
                     string directory = PolicyPaths.Normalize(RequiredString(manifest, "InstallLocation"));
                     if (directory == null || directory.Length == Path.GetPathRoot(directory).Length)
-                        throw new InvalidDataException("Invalid Epic install directory.");
+                        throw new InvalidDataException(Ui.Get("BadEpicDir"));
                     games.Add(directory);
                 }
                 catch (Exception e) { throw new InvalidDataException(Path.GetFileName(file) + ": " + e.Message, e); }
@@ -225,7 +225,7 @@ namespace DesktopShortcutRemap
         {
             object value;
             string text = values.TryGetValue(key, out value) ? value as string : null;
-            if (String.IsNullOrWhiteSpace(text)) throw new InvalidDataException("Missing or invalid " + key + ".");
+            if (String.IsNullOrWhiteSpace(text)) throw new InvalidDataException(Ui.Format("InvalidField", key));
             return text;
         }
 
@@ -233,7 +233,7 @@ namespace DesktopShortcutRemap
         {
             object value;
             var record = values.TryGetValue(key, out value) ? value as Dictionary<string, object> : null;
-            if (record == null) throw new InvalidDataException("Missing or invalid " + key + " object.");
+            if (record == null) throw new InvalidDataException(Ui.Format("InvalidObject", key));
             return record;
         }
 
@@ -249,7 +249,7 @@ namespace DesktopShortcutRemap
                 int count;
                 while ((count = reader.Read(buffer, 0, buffer.Length)) != 0)
                 {
-                    if (result.Length + count > MaximumTextLength) throw new InvalidDataException("Manifest is too large.");
+                    if (result.Length + count > MaximumTextLength) throw new InvalidDataException(Ui.Get("ManifestLimit"));
                     result.Append(buffer, 0, count);
                 }
                 return result.ToString();
@@ -266,19 +266,19 @@ namespace DesktopShortcutRemap
 
             private Dictionary<string, object> Object(bool nested, int depth)
             {
-                if (depth > 32) throw new InvalidDataException("VDF nesting is too deep.");
+                if (depth > 32) throw new InvalidDataException(Ui.Get("VdfDepth"));
                 var values = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
                 while (true)
                 {
                     SkipSpace();
                     if (index == text.Length)
                     {
-                        if (nested) throw new InvalidDataException("Unclosed VDF object.");
+                        if (nested) throw new InvalidDataException(Ui.Get("VdfUnclosed"));
                         return values;
                     }
                     if (text[index] == '}')
                     {
-                        if (!nested) throw new InvalidDataException("Unexpected VDF closing brace.");
+                        if (!nested) throw new InvalidDataException(Ui.Get("VdfBrace"));
                         index++;
                         return values;
                     }
@@ -291,7 +291,7 @@ namespace DesktopShortcutRemap
                         value = Object(true, depth + 1);
                     }
                     else value = Token();
-                    if (values.ContainsKey(key)) throw new InvalidDataException("Duplicate VDF key: " + key + ".");
+                    if (values.ContainsKey(key)) throw new InvalidDataException(Ui.Format("VdfDuplicate", key));
                     values.Add(key, value);
                 }
             }
@@ -299,7 +299,7 @@ namespace DesktopShortcutRemap
             private string Token()
             {
                 if (index >= text.Length || text[index] == '{' || text[index] == '}')
-                    throw new InvalidDataException("Expected VDF key or value.");
+                    throw new InvalidDataException(Ui.Get("VdfKey"));
                 if (text[index] != '"')
                 {
                     int start = index;
@@ -316,7 +316,7 @@ namespace DesktopShortcutRemap
                     if (value == '\\' && index < text.Length && (text[index] == '\\' || text[index] == '"')) value = text[index++];
                     token.Append(value);
                 }
-                throw new InvalidDataException("Unclosed VDF string.");
+                throw new InvalidDataException(Ui.Get("VdfString"));
             }
 
             private void SkipSpace()

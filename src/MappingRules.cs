@@ -16,18 +16,18 @@ namespace DesktopShortcutRemap
                 string part = parts[i].Trim();
                 if (i < parts.Length - 1)
                 {
-                    if (part.StartsWith("Left", StringComparison.OrdinalIgnoreCase)) part = "左 " + part.Substring(4);
-                    else if (part.StartsWith("Right", StringComparison.OrdinalIgnoreCase)) part = "右 " + part.Substring(5);
+                    if (part.StartsWith("Left", StringComparison.OrdinalIgnoreCase)) part = Ui.Format("LeftModifier", part.Substring(4));
+                    else if (part.StartsWith("Right", StringComparison.OrdinalIgnoreCase)) part = Ui.Format("RightModifier", part.Substring(5));
                 }
                 else
                 {
                     switch (part.ToUpperInvariant())
                     {
-                        case "MOUSE1": part = "鼠标左键"; break;
-                        case "MOUSE2": part = "鼠标右键"; break;
-                        case "MOUSE3": part = "鼠标中键"; break;
-                        case "MOUSE4": part = "侧键 4"; break;
-                        case "MOUSE5": part = "侧键 5"; break;
+                        case "MOUSE1": part = Ui.Get("Mouse1"); break;
+                        case "MOUSE2": part = Ui.Get("Mouse2"); break;
+                        case "MOUSE3": part = Ui.Get("Mouse3"); break;
+                        case "MOUSE4": part = Ui.Get("Mouse4"); break;
+                        case "MOUSE5": part = Ui.Get("Mouse5"); break;
                     }
                 }
                 parts[i] = part;
@@ -106,7 +106,7 @@ namespace DesktopShortcutRemap
             var parts = (text ?? "").Trim().Split('+');
             int key;
             if (!KeysByName.TryGetValue(parts[parts.Length - 1].Trim(), out key))
-                throw new ArgumentException("请选择主键，或输入有效键名，例如 Ctrl+C 或 Mouse4。");
+                throw new ArgumentException(Ui.Get("InvalidKey"));
             var chord = new Chord(key);
             for (int i = 0; i < parts.Length - 1; i++)
             {
@@ -122,7 +122,7 @@ namespace DesktopShortcutRemap
                     break;
                 }
                 if (family < 0 || chord.sides[family] != 0)
-                    throw new ArgumentException("修饰键无效或重复：" + part);
+                    throw new ArgumentException(Ui.Format("InvalidModifier", part));
                 chord.sides[family] = side;
             }
             return chord;
@@ -161,10 +161,10 @@ namespace DesktopShortcutRemap
 
         internal MappingTable(MappingRule[] rules)
         {
-            if (rules == null) throw new ArgumentException("映射列表为空。");
+            if (rules == null) throw new ArgumentException(Ui.Get("NoMappings"));
             foreach (var rule in rules)
             {
-                if (rule == null) throw new ArgumentException("映射规则为空。");
+                if (rule == null) throw new ArgumentException(Ui.Get("NoRule"));
                 var from = Chord.Parse(rule.From);
                 var to = Chord.Parse(rule.To);
                 var row = keys[from.Key];
@@ -172,9 +172,9 @@ namespace DesktopShortcutRemap
                 for (int mods = 0; mods < row.Length; mods++)
                 {
                     if (!from.Matches((Modifiers)mods)) continue;
-                    if (row[mods] != null) throw new ArgumentException("触发键与已有规则重叠：" + rule.From);
+                    if (row[mods] != null) throw new ArgumentException(Ui.Format("Overlap", rule.From));
                     if (from.Key == to.Key && to.OutputModifiers((Modifiers)mods) == (Modifiers)mods)
-                        throw new ArgumentException("触发键与输出相同：" + rule.From);
+                        throw new ArgumentException(Ui.Format("SameOutput", rule.From));
                     row[mods] = to;
                 }
             }

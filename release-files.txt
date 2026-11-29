@@ -9,6 +9,7 @@ CHANGELOG.md
 CONTRIBUTING.md
 DesktopShortcutRemap.ico
 LICENSE
+README.en.md
 README.md
 build.ps1
 docs/images/mappings.png
@@ -24,6 +25,9 @@ src/MappingRules.cs
 src/Program.cs
 src/RemapStateMachine.cs
 src/Settings.cs
+src/Ui.cs
+src/lang/en.json
+src/lang/zh-CN.json
 tests/GameSettingsSmoke.cs
 tests/InputTests.cs
 tests/PolicyTests.cs

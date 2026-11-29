@@ -47,7 +47,7 @@ namespace DesktopShortcutRemap
         private readonly object changes = new object();
         private volatile bool disposed;
         private bool scanRequested = true;
-        private string scanStatus = "Game libraries have not been scanned yet.";
+        private string scanStatus = Ui.Get("Unscanned");
         private volatile Rules rules = new Rules(0, false, new string[0], new string[0], new PolicyPaths.Exclusion[0]);
         private volatile Target allowed;
 
@@ -91,7 +91,7 @@ namespace DesktopShortcutRemap
         private string StatusWithIntegrityWarning(string status)
         {
             if (ownIntegrity != -1) return status;
-            return "Remapping is unavailable: the app is elevated or its token could not be verified. Run without administrator privileges."
+            return Ui.Get("IntegrityWarning")
                 + Environment.NewLine + Environment.NewLine + status;
         }
 
@@ -103,15 +103,15 @@ namespace DesktopShortcutRemap
                 string status;
                 lock (changes) { snapshot = rules; status = scanStatus; }
                 var text = new StringBuilder();
-                text.Append(StatusWithIntegrityWarning(status)).AppendLine().AppendLine().AppendLine("Game directories:");
-                if (snapshot.DetectedDirectories.Length == 0) text.AppendLine("(none)");
+                text.Append(StatusWithIntegrityWarning(status)).AppendLine().AppendLine().AppendLine(Ui.Get("GameDirectories"));
+                if (snapshot.DetectedDirectories.Length == 0) text.AppendLine(Ui.Get("None"));
                 var disabled = new HashSet<string>(snapshot.DisabledAutoDirectories, StringComparer.OrdinalIgnoreCase);
                 foreach (string directory in snapshot.DetectedDirectories)
-                    text.AppendLine(disabled.Contains(directory) ? directory + " (automatic exclusion disabled)" : directory);
-                text.AppendLine().AppendLine("Manual exclusions:");
-                if (snapshot.Exclusions.Length == 0) text.AppendLine("(none)");
+                    text.AppendLine(disabled.Contains(directory) ? directory + Ui.Get("AutoDisabled") : directory);
+                text.AppendLine().AppendLine(Ui.Get("ManualHeading"));
+                if (snapshot.Exclusions.Length == 0) text.AppendLine(Ui.Get("None"));
                 foreach (PolicyPaths.Exclusion entry in snapshot.Exclusions)
-                    text.AppendLine(entry.Path + (entry.FileOnly ? " (executable)" : " (directory)"));
+                    text.AppendLine(entry.Path + (entry.FileOnly ? Ui.Get("ExeSuffix") : Ui.Get("FolderSuffix")));
                 return text.ToString();
             }
         }
@@ -171,7 +171,7 @@ namespace DesktopShortcutRemap
                         if (disposed) return;
                         if (!rules.ScanCompleted)
                             rules = new Rules(rules.Generation + 1, true, rules.DetectedDirectories, rules.DisabledAutoDirectories, rules.Exclusions);
-                        scanStatus = "Game library scan failed: " + e.Message + "; previous results kept if available.";
+                        scanStatus = Ui.Format("ScanError", e.Message);
                     }
                 }
             }

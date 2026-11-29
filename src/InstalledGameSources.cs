@@ -31,9 +31,9 @@ namespace DesktopShortcutRemap
                         found.Add(directory);
                 }
                 previous = new List<string>(found).ToArray();
-                status.Add(name + " · " + previous.Length + " 项");
+                status.Add(Ui.Format("GameCount", name, previous.Length));
             }
-            catch (Exception ex) { status.Add(name + " · 读取失败，保留上次结果：" + ex.Message); }
+            catch (Exception ex) { status.Add(Ui.Format("SourceError", name, ex.Message)); }
             result.UnionWith(previous);
         }
 
@@ -91,15 +91,15 @@ namespace DesktopShortcutRemap
                 {
                     if (file.Length < 12 || file.Length > 65536 || file.Length % 2 != 0 ||
                         reader.ReadUInt32() != 0x58424752 || reader.ReadUInt32() != 1)
-                        throw new InvalidDataException("无法识别 .GamingRoot");
+                        throw new InvalidDataException(Ui.Get("BadGamingRoot"));
                     relative = new UnicodeEncoding(false, false, true).GetString(reader.ReadBytes((int)file.Length - 8)).TrimEnd('\0');
                 }
             }
             if (String.IsNullOrWhiteSpace(relative) || Path.IsPathRooted(relative) || relative.IndexOf(':') >= 0)
-                throw new InvalidDataException("Xbox 库路径无效");
+                throw new InvalidDataException(Ui.Get("BadXboxPath"));
             foreach (string component in relative.Split('\\', '/'))
                 if (component.Length == 0 || component == "." || component == ".." || component.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
-                    throw new InvalidDataException("Xbox 库路径无效");
+                    throw new InvalidDataException(Ui.Get("BadXboxPath"));
             string library = Path.Combine(root, relative);
             if (!Directory.Exists(library)) yield break;
             foreach (string game in Directory.EnumerateDirectories(library))

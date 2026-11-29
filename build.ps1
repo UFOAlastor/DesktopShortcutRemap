@@ -1,4 +1,4 @@
-param([switch]$Test, [switch]$UiTest, [switch]$Package)
+param([switch]$Test, [switch]$UiTest, [switch]$Package, [string]$ScreenshotDirectory)
 $ErrorActionPreference = 'Stop'
 $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $csc = Join-Path $framework 'csc.exe'
@@ -9,6 +9,10 @@ $references = 'System.Windows.Forms.dll', 'System.Drawing.dll', 'System.Web.Exte
 $files = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'release-files.txt'))
 $app = @($files | Where-Object { $_ -like 'src/*.cs' } | ForEach-Object { Join-Path $PSScriptRoot $_ })
 $common = @('/nologo', '/platform:x64', '/optimize+', '/codepage:65001', '/warn:4') + @($references)
+foreach ($file in $files | Where-Object { $_ -like 'src/lang/*.json' }) {
+    $code = [IO.Path]::GetFileNameWithoutExtension($file)
+    $common += '/resource:' + (Join-Path $PSScriptRoot $file) + ',DesktopShortcutRemap.lang.' + $code
+}
 $obj = Join-Path $PSScriptRoot 'obj'
 $null = New-Item -ItemType Directory -Force -Path $obj
 $ico = Join-Path $PSScriptRoot 'DesktopShortcutRemap.ico'
@@ -25,6 +29,7 @@ if ($Test -or $UiTest) {
     if ($LASTEXITCODE -ne 0) { throw "Test compilation failed: $LASTEXITCODE" }
     $testArgs = @()
     if ($UiTest) { $testArgs += '--ui' }
+    if ($UiTest -and $ScreenshotDirectory) { $testArgs += @('--screenshots', $ScreenshotDirectory) }
     & $testExe @testArgs
     if ($LASTEXITCODE -ne 0) { throw "Tests failed: $LASTEXITCODE" }
 }

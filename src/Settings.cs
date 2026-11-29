@@ -21,7 +21,15 @@ namespace DesktopShortcutRemap
         public MappingRule[] Mappings
         {
             get { return mappings ?? MappingRule.Defaults(SideButton); }
-            set { if (value == null) throw new ArgumentException("映射列表为空。"); mappings = value; }
+            set { if (value == null) throw new ArgumentException(Ui.Get("NoMappings")); mappings = value; }
+        }
+
+        private string language = Ui.SystemLanguage;
+
+        public string Language
+        {
+            get { return language; }
+            set { language = Ui.Preference(value); }
         }
 
         public int SideButton { get; set; }
@@ -60,7 +68,7 @@ namespace DesktopShortcutRemap
                 catch (FileNotFoundException) { json = File.ReadAllText(Path.Combine(legacyDirectory, "settings.json")); }
                 catch (DirectoryNotFoundException) { json = File.ReadAllText(Path.Combine(legacyDirectory, "settings.json")); }
                 var settings = new JavaScriptSerializer().Deserialize<Settings>(json);
-                if (settings == null) throw new InvalidDataException("配置为空。");
+                if (settings == null) throw new InvalidDataException(Ui.Get("EmptySettings"));
                 settings.SideButton = settings.SideButton == 1 ? 1 : 2;
                 settings.Exclusions = settings.Exclusions ?? new string[0];
                 new MappingTable(settings.Mappings);
@@ -70,7 +78,7 @@ namespace DesktopShortcutRemap
             catch (DirectoryNotFoundException) { return new Settings(); }
             catch (Exception ex)
             {
-                warning = "配置读取失败，已暂停映射：" + ex.Message;
+                warning = ex.Message;
                 return new Settings();
             }
         }
@@ -150,7 +158,7 @@ namespace DesktopShortcutRemap
             {
                 object existing = key.GetValue(Name);
                 if (existing != null && !String.Equals(existing as string, Command, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("另一个安装位置已占用此启动项。");
+                    throw new InvalidOperationException(Ui.Get("StartupConflict"));
                 if (enabled) key.SetValue(Name, Command, RegistryValueKind.String);
                 else key.DeleteValue(Name, false);
             }

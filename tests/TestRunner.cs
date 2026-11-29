@@ -9,6 +9,7 @@ namespace DesktopShortcutRemap
         {
             try
             {
+                Ui.Apply(Ui.English);
                 InputTests.Run();
                 Console.WriteLine("Input tests passed.");
                 if (Array.IndexOf(args, "--input") >= 0) return 0;

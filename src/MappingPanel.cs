@@ -13,7 +13,7 @@ namespace DesktopShortcutRemap
         private readonly ListView list = new ListView
         {
             View = View.Details, Dock = DockStyle.Fill, FullRowSelect = true, MultiSelect = false,
-            HideSelection = false, HeaderStyle = ColumnHeaderStyle.Nonclickable, AccessibleName = "映射规则"
+            HideSelection = false, HeaderStyle = ColumnHeaderStyle.Nonclickable, AccessibleName = Ui.Get("MappingRules")
         };
 
         internal MappingPanel(Settings settings, InputHooks hooks, Action save)
@@ -26,16 +26,16 @@ namespace DesktopShortcutRemap
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            list.Columns.Add("触发键");
-            list.Columns.Add("输出");
+            list.Columns.Add(Ui.Get("Trigger"));
+            list.Columns.Add(Ui.Get("Output"));
             list.Resize += delegate
             {
                 int width = Math.Max(100, (list.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 4) / 2);
                 list.Columns[0].Width = list.Columns[1].Width = width;
             };
-            var add = GameSettingsForm.Button("添加", delegate { Edit(-1); }, true);
-            var edit = GameSettingsForm.Button("编辑", delegate { Edit(Selected); });
-            var remove = GameSettingsForm.Button("删除", delegate
+            var add = GameSettingsForm.Button(Ui.Get("Add"), delegate { Edit(-1); }, true);
+            var edit = GameSettingsForm.Button(Ui.Get("Edit"), delegate { Edit(Selected); });
+            var remove = GameSettingsForm.Button(Ui.Get("Delete"), delegate
             {
                 if (Selected < 0) return;
                 var rules = new List<MappingRule>(settings.Mappings);
@@ -43,9 +43,9 @@ namespace DesktopShortcutRemap
                 rules.RemoveAt(index);
                 Apply(rules.ToArray(), Math.Min(index, rules.Count - 1));
             });
-            var reset = GameSettingsForm.Button("恢复默认", delegate
+            var reset = GameSettingsForm.Button(Ui.Get("Defaults"), delegate
             {
-                if (MessageBox.Show(this, "用默认的 11 条规则替换当前映射？", "恢复默认映射",
+                if (MessageBox.Show(this, Ui.Get("ConfirmDefaults"), Ui.Get("DefaultsTitle"),
                     MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.OK)
                     Apply(MappingRule.Defaults(2), 0);
             });
@@ -108,7 +108,7 @@ namespace DesktopShortcutRemap
 
         internal MappingEditor(MappingRule rule)
         {
-            Text = rule == null ? "添加映射" : "编辑映射";
+            Text = rule == null ? Ui.Get("AddMapping") : Ui.Get("EditMapping");
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MinimizeBox = MaximizeBox = false;
@@ -118,17 +118,17 @@ namespace DesktopShortcutRemap
             AutoSizeMode = AutoSizeMode.GrowAndShrink;
             BackColor = SystemColors.Window;
             var grid = new TableLayoutPanel { AutoSize = true, Padding = new Padding(18), ColumnCount = 1 };
-            from = new ChordPicker("触发键", rule == null ? "" : rule.From);
-            to = new ChordPicker("输出", rule == null ? "" : rule.To);
+            from = new ChordPicker(Ui.Get("Trigger"), rule == null ? "" : rule.From);
+            to = new ChordPicker(Ui.Get("Output"), rule == null ? "" : rule.To);
             grid.Controls.Add(from, 0, 0);
             grid.Controls.Add(to, 0, 1);
-            grid.Controls.Add(new Label { Text = "可直接输入，如 LeftAlt+C、Ctrl+C 或 Mouse4。", AutoSize = true,
+            grid.Controls.Add(new Label { Text = Ui.Get("EntryExample"), AutoSize = true,
                 Margin = new Padding(3, 0, 3, 10) }, 0, 2);
-            var ok = GameSettingsForm.Button("保存", delegate
+            var ok = GameSettingsForm.Button(Ui.Get("Save"), delegate
             {
                 if (SaveRule(new MappingRule { From = from.Value, To = to.Value })) DialogResult = DialogResult.OK;
             }, true);
-            var cancel = GameSettingsForm.Button("取消", delegate { DialogResult = DialogResult.Cancel; });
+            var cancel = GameSettingsForm.Button(Ui.Get("Cancel"), delegate { DialogResult = DialogResult.Cancel; });
             var buttons = GameSettingsForm.Buttons(ok, cancel);
             buttons.Anchor = AnchorStyles.Right;
             grid.Controls.Add(buttons, 0, 3);
@@ -168,7 +168,7 @@ namespace DesktopShortcutRemap
             internal RecordButton(Action<string> accept)
             {
                 this.accept = accept;
-                Text = "录入";
+                Text = Ui.Get("Record");
                 AutoSize = true;
                 MinimumSize = new Size(102, 0);
                 FlatStyle = FlatStyle.System;
@@ -178,14 +178,14 @@ namespace DesktopShortcutRemap
             {
                 if (capturedClick) { capturedClick = false; return; }
                 recording = !recording;
-                Text = recording ? "按键或点此处" : "录入";
+                Text = recording ? Ui.Get("RecordPrompt") : Ui.Get("Record");
                 base.OnClick(e);
             }
 
             protected override void OnLostFocus(EventArgs e)
             {
                 recording = false;
-                Text = "录入";
+                Text = Ui.Get("Record");
                 base.OnLostFocus(e);
             }
 
@@ -225,7 +225,7 @@ namespace DesktopShortcutRemap
                 }
                 parts.Add(key);
                 recording = false;
-                Text = "录入";
+                Text = Ui.Get("Record");
                 accept(String.Join("+", parts.ToArray()));
             }
         }
