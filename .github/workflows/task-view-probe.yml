@@ -16,7 +16,7 @@ jobs:
         shell: cmd
         run: |
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvarsall.bat" arm64
-          cl /nologo /EHsc tools\TaskViewProbe.cpp ole32.lib oleaut32.lib user32.lib uiautomationcore.lib
+          cl /nologo /EHsc tools\TaskViewProbe.cpp ole32.lib oleaut32.lib user32.lib uiautomationcore.lib /link /subsystem:windows /entry:wmainCRTStartup
       - name: Inspect shell accessibility on an isolated desktop
         shell: powershell
         run: |
@@ -80,7 +80,25 @@ jobs:
               while ($null -ne $child) { Dump $child ($depth+1); $child = $walker.GetNextSibling($child) }
             }
             Dump $root 0
-            & .\TaskViewProbe.exe
+            $focus = [System.Windows.Automation.AutomationElement]::FocusedElement
+            $timeline = $focus
+            while ($null -ne $timeline -and $timeline.Current.AutomationId -ne 'TaskViewTimelineRoot') { $timeline=$walker.GetParent($timeline) }
+            if ($null -ne $timeline) {
+              $script:count=0; Dump $timeline 0
+              $fixtureItems = @($timeline.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::ListItem -and $_.Current.Name -match 'Fixture [AB]' })
+              Write-Host "fixture thumbnail count $($fixtureItems.Count)"
+              foreach ($item in $fixtureItems) {
+                $rect=$item.Current.BoundingRectangle
+                Write-Host "thumbnail $rect $(Info $item)"
+                foreach ($pos in @(@(0.5,0.5),@(0.9,0.1))) {
+                  $x=[int]($rect.Left+$rect.Width*$pos[0]); $y=[int]($rect.Top+$rect.Height*$pos[1])
+                  [void][Probe]::SetCursorPos($x,$y); Start-Sleep -Milliseconds 400
+                  $point=[System.Windows.Point]::new($x,$y)
+                  Write-Host "thumbnail-hit $pos $(Parents ([System.Windows.Automation.AutomationElement]::FromPoint($point)))"
+                }
+                $script:count=0; Dump $item 0
+              }
+            }
             Write-Host "focus: $(Parents ([System.Windows.Automation.AutomationElement]::FocusedElement))"
             $desktop = [System.Windows.Automation.AutomationElement]::RootElement
             $top = $walker.GetFirstChild($desktop)
@@ -106,6 +124,13 @@ jobs:
               $hit = [System.Windows.Automation.AutomationElement]::FromPoint([System.Windows.Point]::new($x,$y))
               Write-Host "center: $(Info $hit)"
               $script:count=0; Dump (Foreground) 0
+            }
+            if ($fixtureItems.Count -gt 0 -and (Foreground).Current.ClassName -eq 'XamlExplorerHostIslandWindow') {
+              $item=$fixtureItems[0]
+              $expectedPid=if($item.Current.Name -match 'Fixture A') {$a.Id} else {$b.Id}
+              $pattern=$item.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+              $pattern.Invoke(); Start-Sleep -Milliseconds 800
+              Write-Host "fixture invoke matched=$((Foreground).Current.ProcessId -eq $expectedPid) after=$(Info (Foreground))"
             }
           } finally {
             [Probe]::keybd_event(27,1,0,[uintptr]::Zero); [Probe]::keybd_event(27,1,2,[uintptr]::Zero)
