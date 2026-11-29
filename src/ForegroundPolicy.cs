@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
-namespace DesktopGameRemap
+namespace DesktopShortcutRemap
 {
     // A reference identifies one published foreground authorization, not just a process.
     public sealed class Target
@@ -51,10 +51,12 @@ namespace DesktopGameRemap
         private volatile Rules rules = new Rules(0, false, new string[0], new string[0], new PolicyPaths.Exclusion[0]);
         private volatile Target allowed;
 
-        public ForegroundPolicy()
+        public ForegroundPolicy() : this(new GameLibrary()) { }
+
+        internal ForegroundPolicy(GameLibrary library)
         {
             new Thread(PollForeground) { IsBackground = true, Name = "Foreground policy" }.Start();
-            new Thread(ScanLibraries) { IsBackground = true, Name = "Game library scan" }.Start();
+            new Thread(new ThreadStart(delegate { ScanLibraries(library); })) { IsBackground = true, Name = "Game library scan" }.Start();
         }
 
         public void UpdateExclusions(string[] exclusions, string[] disabledAutoDirectories)
@@ -140,9 +142,8 @@ namespace DesktopGameRemap
             }
         }
 
-        private void ScanLibraries()
+        private void ScanLibraries(GameLibrary library)
         {
-            GameLibrary library = null;
             while (!disposed)
             {
                 lock (changes)
@@ -153,7 +154,6 @@ namespace DesktopGameRemap
                 }
                 try
                 {
-                    if (library == null) library = new GameLibrary();
                     library.Scan();
                     string[] directories = library.Directories;
                     lock (changes)
@@ -195,6 +195,7 @@ namespace DesktopGameRemap
             catch (Exception) { ownIntegrity = -1; }
             if (ownIntegrity < 0) return;
 
+            uint ownProcess = GetCurrentProcessId();
             var pathBuffer = new StringBuilder(32768);
             // Cache both decisions briefly for a stable HWND/PID/TID, never across a seen switch.
             IntPtr lastWindow = IntPtr.Zero;
@@ -224,7 +225,7 @@ namespace DesktopGameRemap
                         lastThread = thread;
                         lastRules = current;
                         lastCheck = now;
-                        string executable = process == 0 || thread == 0 ? null : EligibleExecutable(process, ownIntegrity, pathBuffer);
+                        string executable = process == 0 || process == ownProcess || thread == 0 ? null : EligibleExecutable(process, ownIntegrity, pathBuffer);
                         if (executable != null && !PolicyPaths.IsExcluded(executable, current.EffectiveDirectories.Value, current.Exclusions)
                             && MatchesForeground(window, process, thread) && ReferenceEquals(current, rules) && !disposed)
                         {
@@ -323,6 +324,7 @@ namespace DesktopGameRemap
         private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")]
         private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+        [DllImport("kernel32.dll")] private static extern uint GetCurrentProcessId();
         [DllImport("kernel32.dll")]
         private static extern IntPtr GetCurrentProcess();
         [DllImport("kernel32.dll")]

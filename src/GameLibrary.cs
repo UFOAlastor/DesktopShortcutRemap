@@ -6,7 +6,7 @@ using System.Text;
 using System.Web.Script.Serialization;
 using Microsoft.Win32;
 
-namespace DesktopGameRemap
+namespace DesktopShortcutRemap
 {
     // One worker owns the scanner and its per-source last-good state.
     public sealed class GameLibrary
@@ -15,6 +15,7 @@ namespace DesktopGameRemap
         private static readonly StringComparer PathComparer = StringComparer.OrdinalIgnoreCase;
         private readonly Func<string[]> findSteamRoots;
         private readonly string epicManifestDirectory;
+        private readonly InstalledGameSource[] additionalSources;
         private string[] steamRoots = new string[0];
         private string[] directories = new string[0];
         private readonly Dictionary<string, string[]> steamLibraries = new Dictionary<string, string[]>(PathComparer);
@@ -24,11 +25,12 @@ namespace DesktopGameRemap
 
         public GameLibrary() : this(FindSteamRoots,
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-                @"Epic\EpicGamesLauncher\Data\Manifests")) { }
+                @"Epic\EpicGamesLauncher\Data\Manifests"), InstalledGameSource.WindowsSources()) { }
 
-        internal GameLibrary(Func<string[]> findSteamRoots, string epicManifestDirectory)
+        internal GameLibrary(Func<string[]> findSteamRoots, string epicManifestDirectory, params InstalledGameSource[] additionalSources)
         {
             this.findSteamRoots = findSteamRoots;
+            this.additionalSources = additionalSources;
             this.epicManifestDirectory = epicManifestDirectory;
             Status = "Game libraries have not been scanned yet.";
         }
@@ -86,6 +88,7 @@ namespace DesktopGameRemap
             }
             catch (Exception e) { status.Add(Failed("Epic", e)); }
             result.UnionWith(epicGames);
+            foreach (var source in additionalSources) source.Collect(result, status);
             directories = Sorted(result);
             Status = "Last library scan: " + DateTime.Now.ToString("G", CultureInfo.CurrentCulture) +
                 Environment.NewLine + String.Join(Environment.NewLine, status.ToArray());

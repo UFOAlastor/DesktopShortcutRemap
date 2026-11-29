@@ -4,11 +4,25 @@ using System.Text;
 using System.Web.Script.Serialization;
 using Microsoft.Win32;
 
-namespace DesktopGameRemap
+namespace DesktopShortcutRemap
 {
+    internal static class Product
+    {
+        internal const string Name = "DesktopShortcutRemap";
+        internal const string LegacyName = "DesktopGameRemap";
+    }
+
     public sealed class Settings
     {
         private string[] disabledAutoDirectories = new string[0];
+
+        private MappingRule[] mappings;
+
+        public MappingRule[] Mappings
+        {
+            get { return mappings ?? MappingRule.Defaults(SideButton); }
+            set { if (value == null) throw new ArgumentException("映射列表为空。"); mappings = value; }
+        }
 
         public int SideButton { get; set; }
         public string[] Exclusions { get; set; }
@@ -26,20 +40,30 @@ namespace DesktopGameRemap
 
         private static string DirectoryPath
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DesktopGameRemap"); }
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Product.Name); }
         }
 
         private static string SettingsPath { get { return Path.Combine(DirectoryPath, "settings.json"); } }
 
         internal static Settings Load(out string warning)
         {
+            return LoadFrom(DirectoryPath, Path.Combine(Path.GetDirectoryName(DirectoryPath), Product.LegacyName), out warning);
+        }
+
+        internal static Settings LoadFrom(string directory, string legacyDirectory, out string warning)
+        {
             warning = null;
             try
             {
-                var settings = new JavaScriptSerializer().Deserialize<Settings>(File.ReadAllText(SettingsPath));
+                string json;
+                try { json = File.ReadAllText(Path.Combine(directory, "settings.json")); }
+                catch (FileNotFoundException) { json = File.ReadAllText(Path.Combine(legacyDirectory, "settings.json")); }
+                catch (DirectoryNotFoundException) { json = File.ReadAllText(Path.Combine(legacyDirectory, "settings.json")); }
+                var settings = new JavaScriptSerializer().Deserialize<Settings>(json);
                 if (settings == null) throw new InvalidDataException("配置为空。");
                 settings.SideButton = settings.SideButton == 1 ? 1 : 2;
                 settings.Exclusions = settings.Exclusions ?? new string[0];
+                new MappingTable(settings.Mappings);
                 return settings;
             }
             catch (FileNotFoundException) { return new Settings(); }
@@ -49,6 +73,16 @@ namespace DesktopGameRemap
                 warning = "配置读取失败，已暂停映射：" + ex.Message;
                 return new Settings();
             }
+        }
+
+        internal MappingTable SaveMappings(MappingRule[] rules, Action save)
+        {
+            var compiled = new MappingTable(rules);
+            var previous = mappings;
+            mappings = rules;
+            try { save(); }
+            catch { mappings = previous; throw; }
+            return compiled;
         }
 
         internal void Save()
@@ -65,7 +99,7 @@ namespace DesktopGameRemap
     {
         private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         private const string ApprovedKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
-        private const string Name = "DesktopGameRemap";
+        private const string Name = Product.Name;
 
         public static string Command { get { return "\"" + System.Windows.Forms.Application.ExecutablePath + "\""; } }
 
@@ -84,10 +118,39 @@ namespace DesktopGameRemap
             }
         }
 
+        internal static void MigrateLegacy()
+        {
+            using (var key = Registry.CurrentUser.OpenSubKey(RunKey, true))
+            {
+                if (key == null) return;
+                string command = key.GetValue(Product.LegacyName) as string;
+                if (command == null) return;
+                string previous = command.Trim('"');
+                string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                string sameFolder = Path.Combine(Path.GetDirectoryName(System.Windows.Forms.Application.ExecutablePath), Product.LegacyName + ".exe");
+                string oldDefault = Path.Combine(local, Product.LegacyName, Product.LegacyName + ".exe");
+                if (!String.Equals(previous, sameFolder, StringComparison.OrdinalIgnoreCase)
+                    && !String.Equals(previous, oldDefault, StringComparison.OrdinalIgnoreCase)) return;
+                var current = key.GetValue(Name);
+                if (current != null && !String.Equals(current as string, Command, StringComparison.OrdinalIgnoreCase)) return;
+                using (var approval = Registry.CurrentUser.OpenSubKey(ApprovedKey, true))
+                {
+                    var old = approval == null ? null : approval.GetValue(Product.LegacyName) as byte[];
+                    if (old != null && approval.GetValue(Name) == null)
+                        approval.SetValue(Name, old, RegistryValueKind.Binary);
+                }
+                key.SetValue(Name, Command, RegistryValueKind.String);
+                key.DeleteValue(Product.LegacyName, false);
+            }
+        }
+
         public static void Set(bool enabled)
         {
             using (var key = Registry.CurrentUser.CreateSubKey(RunKey))
             {
+                object existing = key.GetValue(Name);
+                if (existing != null && !String.Equals(existing as string, Command, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("另一个安装位置已占用此启动项。");
                 if (enabled) key.SetValue(Name, Command, RegistryValueKind.String);
                 else key.DeleteValue(Name, false);
             }

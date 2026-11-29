@@ -3,7 +3,7 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Threading;
 
-namespace DesktopGameRemap
+namespace DesktopShortcutRemap
 {
     internal sealed class InputHooks : IDisposable
     {
@@ -12,7 +12,7 @@ namespace DesktopGameRemap
         private const uint XDown = 0x020B, XUp = 0x020C, Quit = 0x0012, Timer = 0x0113;
         private const uint SendPending = 0x8001, BeginStop = 0x8002;
         private const int DrainMilliseconds = 200;
-        private const ushort VkTab = 0x09, VkShift = 0x10, VkControl = 0x11, VkAlt = 0x12;
+        private const ushort VkShift = 0x10, VkControl = 0x11, VkAlt = 0x12;
         private const ushort VkLWin = 0x5B, VkRWin = 0x5C, VkLShift = 0xA0, VkRShift = 0xA1;
         private const ushort VkLControl = 0xA2, VkRControl = 0xA3, VkLAlt = 0xA4, VkRAlt = 0xA5;
         private const ushort MenuMask = 0xE8; // Unassigned VK; masks a restored Alt press without typing a character.
@@ -23,8 +23,8 @@ namespace DesktopGameRemap
         private readonly HookProc keyboardProc;
         private readonly HookProc mouseProc;
         private readonly Pending[] queue = new Pending[32];
-        private readonly NativeInput[] altBatch = new NativeInput[8];
-        private readonly NativeInput[] winBatch = new NativeInput[4];
+        private readonly ShortcutBatch shortcut = new ShortcutBatch();
+        private static readonly ushort[] ModifierKeys = { VkLAlt, VkRAlt, VkLControl, VkRControl, VkLShift, VkRShift, VkLWin, VkRWin };
         private readonly int inputSize = Marshal.SizeOf(typeof(NativeInput));
         private Thread worker;
         private uint threadId;
@@ -38,7 +38,7 @@ namespace DesktopGameRemap
         private bool wakePosted, active;
 
         public volatile bool Paused;
-        public volatile int SideButton = 2;
+        internal volatile MappingTable Mappings = new MappingTable(MappingRule.Defaults(2));
         public string Status { get { return status; } }
 
         public InputHooks(ForegroundPolicy policy)
@@ -177,17 +177,23 @@ namespace DesktopGameRemap
             if (code == 0)
             {
                 uint kind = message.ToUInt32();
-                if (kind == XDown || kind == XUp)
+                PressKey key;
+                bool down;
+                switch (kind)
                 {
-                    // MSLLHOOKSTRUCT starts with POINT, then DWORD mouseData and DWORD flags.
-                    uint flags = unchecked((uint)Marshal.ReadInt32(data, 12));
-                    if (!RemapStateMachine.InjectedMouse(flags))
-                    {
-                        uint button = unchecked((uint)Marshal.ReadInt32(data, 8)) >> 16;
-                        if ((button == 1 || button == 2) && HandlePress(button == 1 ? PressKey.X1 : PressKey.X2, kind == XDown))
-                            return new IntPtr(1);
-                    }
+                    case 0x0201: case 0x0202: key = PressKey.MouseLeft; down = kind == 0x0201; break;
+                    case 0x0204: case 0x0205: key = PressKey.MouseRight; down = kind == 0x0204; break;
+                    case 0x0207: case 0x0208: key = PressKey.Middle; down = kind == 0x0207; break;
+                    case XDown: case XUp:
+                        int button = Marshal.ReadInt32(data, 8) >> 16;
+                        if (button != 1 && button != 2) return CallNextHookEx(IntPtr.Zero, code, message, data);
+                        key = button == 1 ? PressKey.X1 : PressKey.X2;
+                        down = kind == XDown;
+                        break;
+                    default: return CallNextHookEx(IntPtr.Zero, code, message, data);
                 }
+                if (!RemapStateMachine.InjectedMouse(unchecked((uint)Marshal.ReadInt32(data, 12))) && HandlePress(key, down))
+                    return new IntPtr(1);
             }
             return CallNextHookEx(IntPtr.Zero, code, message, data);
         }
@@ -195,12 +201,12 @@ namespace DesktopGameRemap
         private bool HandlePress(PressKey key, bool down)
         {
             bool queued = false;
-            bool keyboard = RemapStateMachine.IsKeyboardKey((int)key);
-            if (active && !stopping && !Paused && count < queue.Length && state.IsFirstDown(key, down)
-                && (keyboard || SideButton == (key == PressKey.X1 ? 1 : 2)))
+            if (active && !stopping && !Paused && count < queue.Length && state.IsFirstDown(key, down))
             {
-                Modifiers logical = AsyncModifiers();
-                if (keyboard ? state.CanMapKeyboard(logical) : state.CanMapSide(logical))
+                var table = Mappings;
+                Modifiers source = state.Physical;
+                Chord output = table.Find(key, source);
+                if (output != null && (AsyncModifiers() & ~source) == 0)
                 {
                     Target target = policy.ReadAllowed();
                     if (target != null)
@@ -210,7 +216,8 @@ namespace DesktopGameRemap
                         {
                             queue[(head + count) % queue.Length] = new Pending
                             {
-                                Key = key, Target = target, Version = state.ModifierVersionFor(key)
+                                Key = key, Target = target, Version = state.OtherModifierVersion(source),
+                                Source = source, Table = table, Output = output
                             };
                             count++;
                             queued = true;
@@ -231,78 +238,126 @@ namespace DesktopGameRemap
                 queue[head] = default(Pending);
                 head = (head + 1) % queue.Length;
                 count--;
-                bool keyboard = RemapStateMachine.IsKeyboardKey((int)pending.Key);
-                if (Paused || (!keyboard && SideButton != (pending.Key == PressKey.X1 ? 1 : 2))) continue;
+                if (Paused || Mappings != pending.Table) continue;
                 Modifiers logical = AsyncModifiers();
-                if (!state.CanDispatch(pending.Key, logical, pending.Version)) continue;
-                if (keyboard) SendCtrlShortcut(pending, logical);
-                else SendWinTab(pending);
+                if (state.CanDispatch(pending.Source, logical, pending.Version))
+                    SendShortcut(pending, logical);
             }
             wakePosted = false;
         }
 
-        private void SendCtrlShortcut(Pending pending, Modifiers logical)
+        private void SendShortcut(Pending pending, Modifiers logical)
         {
-            ushort key = (ushort)pending.Key;
-            bool restoreAlt = state.IsHeld(Modifiers.LeftAlt);
-            bool liftAlt = restoreAlt || (logical & Modifiers.LeftAlt) != 0;
-            int length = 0;
-            altBatch[length++] = Stroke(VkLControl, false);
-            if (liftAlt) altBatch[length++] = Stroke(VkLAlt, true);
-            int letterDown = length;
-            altBatch[length++] = Stroke(key, false);
-            altBatch[length++] = Stroke(key, true);
-            int altDown = length;
-            // Restore and mask Alt only if it was still physically held at dispatch.
-            if (restoreAlt)
-            {
-                altBatch[length++] = Stroke(VkLAlt, false);
-                altBatch[length++] = Stroke(MenuMask, false);
-                altBatch[length++] = Stroke(MenuMask, true);
-            }
-            altBatch[length++] = Stroke(VkLControl, true);
-            if (Paused || stopping || !policy.StillAllowed(pending.Target)) return;
-            int sent = (int)SendInput((uint)length, altBatch, inputSize);
+            int key = pending.Output.Key;
+            if (key != (int)pending.Key && IsDown(PhysicalVk(key))) return;
+            Modifiers physical = state.Physical, initial = physical | logical;
+            int length = shortcut.Build(key, physical, initial, pending.Output.OutputModifiers(physical));
+            if (Paused || stopping || Mappings != pending.Table || !policy.StillAllowed(pending.Target)) return;
+            int sent = shortcut.Send(length, inputSize);
             if (sent == length) { status = "Running"; return; }
             ReportSendError();
-            if (sent == 0) return;
-
-            // Only unwind changed keys after a partially accepted batch; never retry the chord.
-            int n = 0;
-            if (sent == letterDown + 1) altBatch[n++] = Stroke(key, true);
-            if (restoreAlt && sent == altDown + 2) altBatch[n++] = Stroke(MenuMask, true);
-            else if (restoreAlt && sent >= 2 && sent <= altDown + 1 && state.IsHeld(Modifiers.LeftAlt))
+            if (sent > 0)
             {
-                if (sent <= altDown) altBatch[n++] = Stroke(VkLAlt, false);
-                altBatch[n++] = Stroke(MenuMask, false);
-                altBatch[n++] = Stroke(MenuMask, true);
+                length = shortcut.Recover(sent, initial, state.Physical, key);
+                if (length > 0) shortcut.Send(length, inputSize);
             }
-            if (!state.IsHeld(Modifiers.LeftControl)) altBatch[n++] = Stroke(VkLControl, true);
-            if (n != 0) SendInput((uint)n, altBatch, inputSize);
         }
 
-        private void SendWinTab(Pending pending)
+        internal struct StrokeStep
         {
-            winBatch[0] = Stroke(VkLWin, false);
-            winBatch[1] = Stroke(VkTab, false);
-            winBatch[2] = Stroke(VkTab, true);
-            winBatch[3] = Stroke(VkLWin, true);
-            if (Paused || stopping || SideButton != (pending.Key == PressKey.X1 ? 1 : 2)
-                || !policy.StillAllowed(pending.Target)) return;
-            uint sent = SendInput(4, winBatch, inputSize);
-            if (sent == 4) { status = "Running"; return; }
-            ReportSendError();
-            if (sent == 0) return;
+            internal int Key;
+            internal bool Up;
+        }
 
-            int n = 0;
-            if (sent == 1)
+        internal sealed class ShortcutBatch
+        {
+            private readonly NativeInput[] batch = new NativeInput[32];
+            internal readonly StrokeStep[] Steps = new StrokeStep[32];
+
+            internal int Send(int length, int size)
             {
-                winBatch[n++] = Stroke(MenuMask, false);
-                winBatch[n++] = Stroke(MenuMask, true);
+                return (int)SendInput((uint)length, batch, size);
             }
-            else if (sent == 2) winBatch[n++] = Stroke(VkTab, true);
-            if (!state.IsHeld(Modifiers.LeftWin)) winBatch[n++] = Stroke(VkLWin, true);
-            if (n != 0) SendInput((uint)n, winBatch, inputSize);
+
+            private void AddStroke(ref int length, int key, bool up)
+            {
+                Steps[length] = new StrokeStep { Key = key, Up = up };
+                batch[length++] = MakeInput(key, up);
+            }
+
+            private void ChangeModifiers(ref int length, Modifiers mask, bool up)
+            {
+                for (int bit = 0; bit < ModifierKeys.Length; bit++)
+                    if (((int)mask & (1 << bit)) != 0) AddStroke(ref length, ModifierKeys[bit], up);
+            }
+
+            private void MaskMenu(ref int length, Modifiers mask)
+            {
+                if ((mask & (Modifiers.LeftAlt | Modifiers.RightAlt | Modifiers.LeftWin | Modifiers.RightWin)) == 0) return;
+                AddStroke(ref length, MenuMask, false);
+                AddStroke(ref length, MenuMask, true);
+            }
+
+            internal int Build(int key, Modifiers physical, Modifiers initial, Modifiers desired)
+            {
+                int length = 0;
+                // A released physical modifier can still appear in the asynchronous state.
+                // Lift it if needed, but only restore modifiers that are actually held.
+                Modifiers lift = initial & ~desired;
+                Modifiers add = desired & ~initial;
+                ChangeModifiers(ref length, add, false);
+                MaskMenu(ref length, lift);
+                ChangeModifiers(ref length, lift, true);
+                AddStroke(ref length, key, false);
+                AddStroke(ref length, key, true);
+                ChangeModifiers(ref length, lift & physical, false);
+                MaskMenu(ref length, lift & physical);
+                ChangeModifiers(ref length, desired & ~physical, true);
+                return length;
+            }
+
+            internal int Recover(int sent, Modifiers initial, Modifiers physical, int outputKey)
+            {
+                Modifiers current = initial;
+                bool outputDown = false, maskDown = false;
+                for (int i = 0; i < sent; i++)
+                {
+                    StrokeStep step = Steps[i];
+                    if (step.Key == outputKey) outputDown = !step.Up;
+                    else if (step.Key == MenuMask) maskDown = !step.Up;
+                    else
+                    {
+                        int bit = Array.IndexOf(ModifierKeys, (ushort)step.Key);
+                        if (bit >= 0)
+                        {
+                            var modifier = (Modifiers)(1 << bit);
+                            current = step.Up ? current & ~modifier : current | modifier;
+                        }
+                    }
+                }
+                int length = 0;
+                if (outputDown) AddStroke(ref length, outputKey, true);
+                if (maskDown) AddStroke(ref length, MenuMask, true);
+                Modifiers restore = physical & ~current, release = current & ~physical;
+                ChangeModifiers(ref length, restore, false);
+                MaskMenu(ref length, restore | release);
+                ChangeModifiers(ref length, release, true);
+                return length;
+            }
+
+        }
+
+        private static int PhysicalVk(int key)
+        {
+            switch ((PressKey)key)
+            {
+                case PressKey.MouseLeft: return 1;
+                case PressKey.MouseRight: return 2;
+                case PressKey.Middle: return 4;
+                case PressKey.X1: return 5;
+                case PressKey.X2: return 6;
+                default: return key;
+            }
         }
 
         private void ReportSendError()
@@ -318,16 +373,32 @@ namespace DesktopGameRemap
             return new Win32Exception(error, operation + " failed (error " + error + ").");
         }
 
-        private static NativeInput Stroke(ushort key, bool up)
+        private static NativeInput MakeInput(int key, bool up)
         {
+            if (key >= 256)
+            {
+                uint flag, data = 0;
+                switch ((PressKey)key)
+                {
+                    case PressKey.MouseLeft: flag = 2; break;
+                    case PressKey.MouseRight: flag = 8; break;
+                    case PressKey.Middle: flag = 32; break;
+                    case PressKey.X1: flag = 128; data = 1; break;
+                    case PressKey.X2: flag = 128; data = 2; break;
+                    default: throw new ArgumentOutOfRangeException("key");
+                }
+                return new NativeInput { payload = new InputUnion { mouse = new MouseInput { data = data, flags = up ? flag << 1 : flag } } };
+            }
             uint flags = up ? KeyUpFlag : 0;
-            if (key == VkRAlt || key == VkLWin) flags |= ExtendedFlag;
-            return new NativeInput { type = 1, payload = new InputUnion { keyboard = new KeyInput { vk = key, flags = flags } } };
+            if (key == VkRAlt || key == VkRControl || key == VkLWin || key == VkRWin ||
+                key == 0x6F || (key >= 0x21 && key <= 0x28) || key == 0x2D || key == 0x2E ||
+                (key >= 0xAD && key <= 0xB3)) flags |= ExtendedFlag;
+            return new NativeInput { type = 1, payload = new InputUnion { keyboard = new KeyInput { vk = (ushort)key, flags = flags } } };
         }
 
         private static bool IsDown(int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; }
 
-        private static Modifiers AsyncModifiers()
+        internal static Modifiers AsyncModifiers()
         {
             Modifiers result = Modifiers.None;
             if (IsDown(VkLAlt)) result |= Modifiers.LeftAlt;
@@ -365,6 +436,9 @@ namespace DesktopGameRemap
             public PressKey Key;
             public Target Target;
             public ulong Version;
+            public Modifiers Source;
+            public MappingTable Table;
+            public Chord Output;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -387,18 +461,26 @@ namespace DesktopGameRemap
             public UIntPtr extraInfo;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MouseInput
+        {
+            public int x, y;
+            public uint data, flags, time;
+            public UIntPtr extraInfo;
+        }
+
         [StructLayout(LayoutKind.Explicit, Size = 32)]
         private struct InputUnion
         {
             [FieldOffset(0)] public KeyInput keyboard;
-            // The largest native union member, MOUSEINPUT, occupies 32 bytes on x64.
+            [FieldOffset(0)] public MouseInput mouse;
         }
 
-        [StructLayout(LayoutKind.Sequential)]
+        [StructLayout(LayoutKind.Explicit, Size = 40)]
         private struct NativeInput
         {
-            public uint type;
-            public InputUnion payload;
+            [FieldOffset(0)] public uint type;
+            [FieldOffset(8)] public InputUnion payload;
         }
 
         [UnmanagedFunctionPointer(CallingConvention.Winapi)]

@@ -1,6 +1,6 @@
 using System;
 
-namespace DesktopGameRemap
+namespace DesktopShortcutRemap
 {
     internal static class TestRunner
     {
@@ -11,11 +11,13 @@ namespace DesktopGameRemap
             {
                 InputTests.Run();
                 Console.WriteLine("Input tests passed.");
+                if (Array.IndexOf(args, "--input") >= 0) return 0;
                 PolicyTests.Run();
                 Console.WriteLine("Policy tests passed.");
                 if (Array.IndexOf(args, "--ui") >= 0)
                 {
-                    GameSettingsSmoke.Run();
+                    int index = Array.IndexOf(args, "--screenshots");
+                    GameSettingsSmoke.Run(index >= 0 ? args[index + 1] : null);
                     Console.WriteLine("Game settings UI smoke test passed.");
                 }
                 return 0;

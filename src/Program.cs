@@ -5,7 +5,7 @@ using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace DesktopGameRemap
+namespace DesktopShortcutRemap
 {
     internal static class Program
     {
@@ -21,8 +21,15 @@ namespace DesktopGameRemap
                 return;
             }
 
+            if (args.Length == 1 && args[0] == "--register-login")
+            {
+                try { Startup.MigrateLegacy(); Startup.Set(true); }
+                catch { Environment.ExitCode = 1; }
+                return;
+            }
+
             bool created;
-            using (var instance = new Mutex(true, @"Local\DesktopGameRemap.81dd8bd2", out created))
+            using (var instance = new Mutex(true, @"Local\" + Product.LegacyName + ".81dd8bd2", out created))
             {
                 if (!created)
                 {
@@ -36,7 +43,7 @@ namespace DesktopGameRemap
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show(ex.Message, "桌面改键", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show(ex.Message, "桌面快捷键映射", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     Environment.ExitCode = 1;
                 }
                 finally { instance.ReleaseMutex(); }
@@ -45,7 +52,7 @@ namespace DesktopGameRemap
 
         internal static Icon LoadIcon(Size size)
         {
-            using (var stream = typeof(Program).Assembly.GetManifestResourceStream("DesktopGameRemap.Icon"))
+            using (var stream = typeof(Program).Assembly.GetManifestResourceStream("DesktopShortcutRemap.Icon"))
                 return new Icon(stream, size);
         }
 
@@ -88,15 +95,18 @@ namespace DesktopGameRemap
         private readonly NotifyIcon icon;
         private readonly Icon trayImage;
         private readonly ContextMenuStrip menu;
-        private readonly ToolStripMenuItem pause, startup, side1, side2;
+        private readonly ToolStripMenuItem pause, startup;
+        private GameSettingsForm settingsForm;
         private readonly string loadWarning;
 
         public TrayContext(bool startPaused)
         {
             settings = Settings.Load(out loadWarning);
+            try { Startup.MigrateLegacy(); }
+            catch (Exception ex) { ShowError(ex); }
             policy = new ForegroundPolicy();
             policy.UpdateExclusions(settings.Exclusions, settings.DisabledAutoDirectories);
-            hooks = new InputHooks(policy) { Paused = startPaused || loadWarning != null, SideButton = settings.SideButton };
+            hooks = new InputHooks(policy) { Paused = startPaused || loadWarning != null, Mappings = new MappingTable(settings.Mappings) };
             try { hooks.Start(); }
             catch
             {
@@ -109,13 +119,7 @@ namespace DesktopGameRemap
             pause = Add("暂停改键", delegate { hooks.Paused = !hooks.Paused; UpdateTooltip(); });
             startup = Add("随 Windows 登录启动", ToggleStartup);
             menu.Items.Add(new ToolStripSeparator());
-            Add("游戏排除清单与状态…", ShowGames);
-            Add("立即刷新游戏库", delegate { policy.Refresh(); });
-            var side = new ToolStripMenuItem("选择要映射的鼠标侧键");
-            side1 = new ToolStripMenuItem("XButton1（通常为侧键 4）", null, delegate { ChangeSide(1); });
-            side2 = new ToolStripMenuItem("XButton2（通常为侧键 5）", null, delegate { ChangeSide(2); });
-            side.DropDownItems.AddRange(new ToolStripItem[] { side1, side2 });
-            menu.Items.Add(side);
+            Add("设置…", ShowGames);
             menu.Items.Add(new ToolStripSeparator());
             Add("退出", ExitThread);
             menu.Opening += delegate { UpdateMenu(); };
@@ -125,7 +129,7 @@ namespace DesktopGameRemap
             icon.DoubleClick += delegate { ShowGames(); };
             UpdateTooltip();
             if (loadWarning != null)
-                icon.ShowBalloonTip(6000, "桌面改键", loadWarning, ToolTipIcon.Warning);
+                icon.ShowBalloonTip(6000, "桌面快捷键映射", loadWarning, ToolTipIcon.Warning);
         }
 
         private ToolStripMenuItem Add(string title, Action action)
@@ -135,13 +139,11 @@ namespace DesktopGameRemap
             return item;
         }
 
-        private void UpdateTooltip() { icon.Text = hooks.Paused ? "桌面改键（已暂停）" : "桌面改键"; }
+        private void UpdateTooltip() { icon.Text = hooks.Paused ? "桌面快捷键映射（已暂停）" : "桌面快捷键映射"; }
 
         private void UpdateMenu()
         {
             pause.Checked = hooks.Paused;
-            side1.Checked = settings.SideButton == 1;
-            side2.Checked = settings.SideButton == 2;
             try
             {
                 startup.Enabled = true;
@@ -156,7 +158,7 @@ namespace DesktopGameRemap
             {
                 if (Startup.PointsHere() && Startup.DisabledByWindows())
                 {
-                    MessageBox.Show("Windows 已禁用该启动项。请在设置 → 应用 → 启动中重新打开。", "桌面改键");
+                    MessageBox.Show("Windows 已禁用该启动项。请在设置 → 应用 → 启动中重新打开。", "桌面快捷键映射");
                     return;
                 }
                 Startup.Set(!Startup.PointsHere());
@@ -164,28 +166,21 @@ namespace DesktopGameRemap
             catch (Exception ex) { ShowError(ex); }
         }
 
-        private void ChangeSide(int side)
-        {
-            int old = settings.SideButton;
-            try
-            {
-                settings.SideButton = side;
-                settings.Save();
-                hooks.SideButton = side;
-            }
-            catch (Exception ex) { settings.SideButton = old; ShowError(ex); }
-        }
-
         private void ShowGames()
         {
+            if (settingsForm != null) { settingsForm.Activate(); return; }
             using (var windowImage = Program.LoadIcon(SystemInformation.IconSize))
             using (var form = new GameSettingsForm(settings, policy, hooks, loadWarning) { Icon = windowImage })
-                form.ShowDialog();
+            {
+                settingsForm = form;
+                try { form.ShowDialog(); }
+                finally { settingsForm = null; }
+            }
         }
 
         internal static void ShowError(Exception ex)
         {
-            MessageBox.Show(ex.Message, "桌面改键", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(ex.Message, "桌面快捷键映射", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
 
         protected override void ExitThreadCore()
@@ -231,21 +226,27 @@ namespace DesktopGameRemap
             this.hooks = hooks;
             this.warning = warning;
             this.saveSettings = saveSettings ?? settings.Save;
-            Text = "桌面改键 — 游戏排除清单";
+            Text = "桌面快捷键映射";
+            AutoScaleMode = AutoScaleMode.Dpi;
+            Font = SystemFonts.MessageBoxFont;
+            BackColor = SystemColors.Window;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(720, 510);
-            MinimumSize = new Size(580, 420);
+            ClientSize = new Size(680, 510);
+            MinimumSize = new Size(530, 390);
 
-            var layout = NewLayout(4, 10);
-            layout.RowStyles[2] = new RowStyle(SizeType.Absolute, 72);
-            layout.Controls.Add(new Label { Text = "选中一项即可调整。已排除 = 在该应用中保留原键。", AutoSize = true }, 0, 0);
-            var tabs = new TabControl { Dock = DockStyle.Fill };
+            var layout = NewLayout(2, 16);
+            var heading = new Label { Text = "桌面快捷键映射", AutoSize = true, Margin = new Padding(0, 0, 0, 12) };
+            heading.Font = new Font(Font.FontFamily, 16, FontStyle.Bold);
+            heading.Disposed += delegate { heading.Font.Dispose(); };
+            layout.Controls.Add(heading, 0, 0);
+            var tabs = new TabControl { Dock = DockStyle.Fill, Padding = new Point(14, 6) };
             layout.Controls.Add(tabs, 0, 1);
-            layout.Controls.Add(report, 0, 2);
-            layout.Controls.Add(Buttons(Button("刷新游戏库", delegate { policy.Refresh(); })), 0, 3);
             Controls.Add(layout);
 
-            var autoTab = new TabPage("自动识别");
+            var mappingTab = new TabPage("映射") { Padding = new Padding(8), UseVisualStyleBackColor = true };
+            mappingTab.Controls.Add(new MappingPanel(settings, hooks, this.saveSettings));
+            tabs.TabPages.Add(mappingTab);
+            var autoTab = new TabPage("自动排除") { Padding = new Padding(8), UseVisualStyleBackColor = true };
             automatic.AccessibleName = "自动识别的游戏";
             automaticPath.AccessibleName = "选中目录的完整路径";
             var autoLayout = NewLayout(4, 1);
@@ -254,11 +255,11 @@ namespace DesktopGameRemap
             autoLayout.Controls.Add(automaticHint, 0, 0);
             autoLayout.Controls.Add(automatic, 0, 1);
             autoLayout.Controls.Add(automaticPath, 0, 2);
-            autoLayout.Controls.Add(Buttons(allow, restore), 0, 3);
+            autoLayout.Controls.Add(Buttons(allow, restore, Button("刷新游戏库", delegate { policy.Refresh(); })), 0, 3);
             autoTab.Controls.Add(autoLayout);
             tabs.TabPages.Add(autoTab);
 
-            var manualTab = new TabPage("手动排除");
+            var manualTab = new TabPage("手动排除") { Padding = new Padding(8), UseVisualStyleBackColor = true };
             exclusions.AccessibleName = "手动排除规则";
             var manualLayout = NewLayout(3, 1);
             remove = Button("移除选中规则", RemoveSelected);
@@ -268,17 +269,31 @@ namespace DesktopGameRemap
             manualTab.Controls.Add(manualLayout);
             tabs.TabPages.Add(manualTab);
 
+            var statusTab = new TabPage("状态") { Padding = new Padding(8), UseVisualStyleBackColor = true };
+            statusTab.Controls.Add(report);
+            tabs.TabPages.Add(statusTab);
             automatic.SelectedIndexChanged += delegate { UpdateButtons(); };
             exclusions.SelectedIndexChanged += delegate { UpdateButtons(); };
             ReloadManual();
             UpdateView();
             timer.Tick += delegate { UpdateView(); };
-            timer.Start();
+            tabs.SelectedIndexChanged += delegate
+            {
+                timer.Enabled = tabs.SelectedTab == autoTab || tabs.SelectedTab == statusTab;
+                if (timer.Enabled) UpdateView();
+            };
         }
 
-        private static Button Button(string text, Action click)
+        internal static Button Button(string text, Action click, bool primary = false)
         {
-            var button = new Button { Text = text, AutoSize = true };
+            var button = new Button { Text = text, AutoSize = true, FlatStyle = FlatStyle.System, Padding = new Padding(5, 2, 5, 2) };
+            if (!SystemInformation.HighContrast)
+            {
+                button.FlatStyle = FlatStyle.Flat;
+                button.FlatAppearance.BorderColor = primary ? SystemColors.Highlight : SystemColors.ControlLight;
+                button.BackColor = primary ? SystemColors.Highlight : SystemColors.Window;
+                button.ForeColor = primary ? SystemColors.HighlightText : SystemColors.WindowText;
+            }
             button.Click += delegate { click(); };
             return button;
         }
@@ -297,9 +312,9 @@ namespace DesktopGameRemap
             return layout;
         }
 
-        private static FlowLayoutPanel Buttons(params Button[] buttons)
+        internal static FlowLayoutPanel Buttons(params Button[] buttons)
         {
-            var row = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = false };
+            var row = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true };
             row.Controls.AddRange(buttons);
             return row;
         }
@@ -324,8 +339,8 @@ namespace DesktopGameRemap
                 rows.Add(new RuleRow(path, false, isDisabled, state + "  |  " + name));
             }
             ReplaceRows(automatic, rows.ToArray());
-            automaticHint.Text = detected.Count == 0 ? "尚未发现游戏；可刷新游戏库或使用手动排除。"
-                : "检测到 " + detected.Count + " 项。放行只取消这条自动规则，不影响手动排除。";
+            automaticHint.Text = detected.Count == 0 ? "未发现游戏"
+                : "检测到 " + detected.Count + " 项";
             string text = hooks.Status + Environment.NewLine + snapshot.Status;
             if (warning != null) text = warning + Environment.NewLine + text;
             if (!String.Equals(report.Text, text, StringComparison.Ordinal)) report.Text = text;
@@ -342,8 +357,8 @@ namespace DesktopGameRemap
                 if (!rows.Exists(existing => existing.SameKey(row))) rows.Add(row);
             }
             ReplaceRows(exclusions, rows.ToArray());
-            manualHint.Text = rows.Count == 0 ? "尚未添加手动排除规则。"
-                : "选中一条手动规则即可移除；不会删除文件。";
+            manualHint.Text = rows.Count == 0 ? "暂无手动规则"
+                : "已添加 " + rows.Count + " 条规则";
         }
 
         private static void ReplaceRows(ListBox list, RuleRow[] rows)

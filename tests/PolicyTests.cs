@@ -1,8 +1,11 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
+using System.Text;
+using Microsoft.Win32;
 using System.Web.Script.Serialization;
 
-namespace DesktopGameRemap
+namespace DesktopShortcutRemap
 {
     internal static class PolicyTests
     {
@@ -12,6 +15,7 @@ namespace DesktopGameRemap
             TestAutoOptOuts();
             TestSettingsJson();
             TestLibraryScan();
+            TestAdditionalSources();
         }
 
         private static void TestPaths()
@@ -142,6 +146,71 @@ namespace DesktopGameRemap
                 CheckDirectories(scanner);
             }
             finally { Directory.Delete(sandbox, true); }
+        }
+
+        private static void TestAdditionalSources()
+        {
+            string fixture = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            string branch = @"Software\DesktopShortcutRemap.Tests\" + Guid.NewGuid().ToString("N");
+            Directory.CreateDirectory(fixture);
+            try
+            {
+                var sources = new List<InstalledGameSource>();
+                string gog = Directory.CreateDirectory(Path.Combine(fixture, "Example G")).FullName;
+                string ubi = Directory.CreateDirectory(Path.Combine(fixture, "Example U")).FullName;
+                string content = Directory.CreateDirectory(Path.Combine(fixture, @"Custom Library\Example X\Content")).FullName;
+                Directory.CreateDirectory(Path.Combine(fixture, @"Custom Library\Unrelated"));
+                File.WriteAllText(Path.Combine(content, "MicrosoftGame.config"), "<Game/>");
+                using (var marker = new BinaryWriter(File.Create(Path.Combine(fixture, ".GamingRoot"))))
+                {
+                    marker.Write(0x58424752);
+                    marker.Write(1);
+                    marker.Write(Encoding.Unicode.GetBytes("Custom Library\0"));
+                }
+                using (var test = Registry.CurrentUser.CreateSubKey(branch))
+                {
+                    foreach (string field in new[] { "path", "InstallDir" })
+                    {
+                        string directory = field == "path" ? gog : ubi;
+                        using (var catalog = test.CreateSubKey(field))
+                        {
+                            using (var game = catalog.CreateSubKey("123")) game.SetValue(field, directory);
+                            using (var invalid = catalog.CreateSubKey("not-an-id")) invalid.SetValue(field, fixture);
+                            using (var stale = catalog.CreateSubKey("999")) stale.SetValue(field, Path.Combine(fixture, "missing"));
+                        }
+                        sources.Add(new InstalledGameSource(field, delegate
+                        {
+                            using (var catalog = test.OpenSubKey(field))
+                                return new List<string>(InstalledGameSource.ReadCatalog(catalog, field));
+                        }));
+                    }
+                    sources.Add(new InstalledGameSource("Xbox", () => InstalledGameSource.XboxDrive(fixture)));
+                    var scanner = new GameLibrary(() => new string[0], Path.Combine(fixture, "no-epic"), sources.ToArray());
+                    scanner.Scan();
+                    CheckDirectories(scanner, gog, ubi, content);
+                    File.WriteAllText(Path.Combine(fixture, ".GamingRoot"), "invalid");
+                    test.DeleteSubKeyTree("path");
+                    scanner.Scan();
+                    CheckDirectories(scanner, ubi, content);
+                    File.Delete(Path.Combine(fixture, ".GamingRoot"));
+                    test.DeleteSubKeyTree("InstallDir");
+                    scanner.Scan();
+                    CheckDirectories(scanner);
+                }
+                string old = Directory.CreateDirectory(Path.Combine(fixture, "old")).FullName;
+                string current = Path.Combine(fixture, "current");
+                File.WriteAllText(Path.Combine(old, "settings.json"), "{\"SideButton\":1}");
+                string warning;
+                Check(Settings.LoadFrom(current, old, out warning).Mappings[10].From == "Mouse4" && warning == null, "Legacy settings survive rename");
+                Directory.CreateDirectory(current);
+                File.WriteAllText(Path.Combine(current, "settings.json"), "{\"Mappings\":[]}");
+                Check(Settings.LoadFrom(current, old, out warning).Mappings.Length == 0 && warning == null, "Current settings win over legacy");
+            }
+            finally
+            {
+                Registry.CurrentUser.DeleteSubKeyTree(branch, false);
+                Directory.Delete(fixture, true);
+            }
         }
 
         private static string Quote(string text)

@@ -1,0 +1,233 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace DesktopShortcutRemap
+{
+    internal sealed class MappingPanel : UserControl
+    {
+        private readonly Settings settings;
+        private readonly InputHooks hooks;
+        private readonly Action save;
+        private readonly ListView list = new ListView
+        {
+            View = View.Details, Dock = DockStyle.Fill, FullRowSelect = true, MultiSelect = false,
+            HideSelection = false, HeaderStyle = ColumnHeaderStyle.Nonclickable, AccessibleName = "映射规则"
+        };
+
+        internal MappingPanel(Settings settings, InputHooks hooks, Action save)
+        {
+            this.settings = settings;
+            this.hooks = hooks;
+            this.save = save;
+            Dock = DockStyle.Fill;
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            list.Columns.Add("触发键");
+            list.Columns.Add("输出");
+            list.Resize += delegate
+            {
+                int width = Math.Max(100, (list.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 4) / 2);
+                list.Columns[0].Width = list.Columns[1].Width = width;
+            };
+            var add = GameSettingsForm.Button("添加", delegate { Edit(-1); }, true);
+            var edit = GameSettingsForm.Button("编辑", delegate { Edit(Selected); });
+            var remove = GameSettingsForm.Button("删除", delegate
+            {
+                if (Selected < 0) return;
+                var rules = new List<MappingRule>(settings.Mappings);
+                int index = Selected;
+                rules.RemoveAt(index);
+                Apply(rules.ToArray(), Math.Min(index, rules.Count - 1));
+            });
+            var reset = GameSettingsForm.Button("恢复默认", delegate
+            {
+                if (MessageBox.Show(this, "用默认的 11 条规则替换当前映射？", "恢复默认映射",
+                    MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.OK)
+                    Apply(MappingRule.Defaults(2), 0);
+            });
+            edit.Enabled = remove.Enabled = false;
+            list.SelectedIndexChanged += delegate { edit.Enabled = remove.Enabled = Selected >= 0; };
+            list.DoubleClick += delegate { if (Selected >= 0) Edit(Selected); };
+            layout.Controls.Add(list, 0, 0);
+            layout.Controls.Add(GameSettingsForm.Buttons(add, edit, remove, reset), 0, 1);
+            Controls.Add(layout);
+            Reload(-1);
+        }
+
+        private int Selected { get { return list.SelectedIndices.Count == 0 ? -1 : list.SelectedIndices[0]; } }
+
+        private void Edit(int index)
+        {
+            using (var editor = new MappingEditor(index < 0 ? null : settings.Mappings[index]))
+            {
+                editor.SaveRule = delegate(MappingRule rule)
+                {
+                    var rules = new List<MappingRule>(settings.Mappings);
+                    if (index < 0) rules.Add(rule);
+                    else rules[index] = rule;
+                    return Apply(rules.ToArray(), index < 0 ? rules.Count - 1 : index);
+                };
+                editor.ShowDialog(this);
+            }
+        }
+
+        internal bool Apply(MappingRule[] rules, int selection)
+        {
+            try
+            {
+                hooks.Mappings = settings.SaveMappings(rules, save);
+            }
+            catch (Exception ex) { TrayContext.ShowError(ex); return false; }
+            Reload(selection);
+            return true;
+        }
+
+        private void Reload(int selection)
+        {
+            list.BeginUpdate();
+            try
+            {
+                list.Items.Clear();
+                foreach (var rule in settings.Mappings)
+                    list.Items.Add(new ListViewItem(new[] { MappingRule.Display(rule.From), MappingRule.Display(rule.To) }));
+                if (selection >= 0) list.Items[selection].Selected = true;
+            }
+            finally { list.EndUpdate(); }
+            if (selection >= 0) list.EnsureVisible(selection);
+        }
+    }
+
+    internal sealed class MappingEditor : Form
+    {
+        internal Func<MappingRule, bool> SaveRule;
+        private readonly ChordPicker from, to;
+
+        internal MappingEditor(MappingRule rule)
+        {
+            Text = rule == null ? "添加映射" : "编辑映射";
+            StartPosition = FormStartPosition.CenterParent;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MinimizeBox = MaximizeBox = false;
+            AutoScaleMode = AutoScaleMode.Dpi;
+            Font = SystemFonts.MessageBoxFont;
+            AutoSize = true;
+            AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            BackColor = SystemColors.Window;
+            var grid = new TableLayoutPanel { AutoSize = true, Padding = new Padding(18), ColumnCount = 1 };
+            from = new ChordPicker("触发键", rule == null ? "" : rule.From);
+            to = new ChordPicker("输出", rule == null ? "" : rule.To);
+            grid.Controls.Add(from, 0, 0);
+            grid.Controls.Add(to, 0, 1);
+            grid.Controls.Add(new Label { Text = "可直接输入，如 LeftAlt+C、Ctrl+C 或 Mouse4。", AutoSize = true,
+                Margin = new Padding(3, 0, 3, 10) }, 0, 2);
+            var ok = GameSettingsForm.Button("保存", delegate
+            {
+                if (SaveRule(new MappingRule { From = from.Value, To = to.Value })) DialogResult = DialogResult.OK;
+            }, true);
+            var cancel = GameSettingsForm.Button("取消", delegate { DialogResult = DialogResult.Cancel; });
+            var buttons = GameSettingsForm.Buttons(ok, cancel);
+            buttons.Anchor = AnchorStyles.Right;
+            grid.Controls.Add(buttons, 0, 3);
+            AcceptButton = ok;
+            CancelButton = cancel;
+            Controls.Add(grid);
+        }
+
+        private sealed class ChordPicker : TableLayoutPanel
+        {
+            private readonly ComboBox input;
+
+            internal ChordPicker(string title, string value)
+            {
+                AutoSize = true;
+                ColumnCount = 2;
+                Margin = new Padding(0, 0, 0, 12);
+                var label = new Label { Text = title, AutoSize = true };
+                SetColumnSpan(label, 2);
+                Controls.Add(label, 0, 0);
+                input = new ComboBox { Width = 244, AccessibleName = title, MaxLength = 96, MaxDropDownItems = 12 };
+                input.Items.AddRange(Chord.KeyNames());
+                input.Text = value;
+                Controls.Add(input, 0, 1);
+                Controls.Add(new RecordButton(delegate(string chord) { input.Text = chord; input.Focus(); }), 1, 1);
+            }
+
+            internal string Value { get { return input.Text.Trim(); } }
+        }
+
+        // Only records a single gesture explicitly requested inside the settings dialog.
+        private sealed class RecordButton : Button
+        {
+            private readonly Action<string> accept;
+            private bool recording, capturedClick;
+
+            internal RecordButton(Action<string> accept)
+            {
+                this.accept = accept;
+                Text = "录入";
+                AutoSize = true;
+                MinimumSize = new Size(102, 0);
+                FlatStyle = FlatStyle.System;
+            }
+
+            protected override void OnClick(EventArgs e)
+            {
+                if (capturedClick) { capturedClick = false; return; }
+                recording = !recording;
+                Text = recording ? "按键或点此处" : "录入";
+                base.OnClick(e);
+            }
+
+            protected override void OnLostFocus(EventArgs e)
+            {
+                recording = false;
+                Text = "录入";
+                base.OnLostFocus(e);
+            }
+
+            public override bool PreProcessMessage(ref Message msg)
+            {
+                if (recording && (msg.Msg == 0x100 || msg.Msg == 0x104))
+                {
+                    string key = Chord.NameFor(msg.WParam.ToInt32());
+                    if (key != null) Finish(key);
+                    return true;
+                }
+                return base.PreProcessMessage(ref msg);
+            }
+
+            protected override void OnMouseDown(MouseEventArgs e)
+            {
+                capturedClick = false;
+                if (recording)
+                {
+                    string key = e.Button == MouseButtons.Left ? "Mouse1" : e.Button == MouseButtons.Right ? "Mouse2" :
+                        e.Button == MouseButtons.Middle ? "Mouse3" : e.Button == MouseButtons.XButton1 ? "Mouse4" : "Mouse5";
+                    capturedClick = true;
+                    Finish(key);
+                    return;
+                }
+                base.OnMouseDown(e);
+            }
+
+            private void Finish(string key)
+            {
+                var parts = new List<string>();
+                var mods = InputHooks.AsyncModifiers();
+                for (int f = 0; f < Chord.Families.Length; f++)
+                {
+                    int side = ((int)mods >> (2 * f)) & 3;
+                    if (side != 0) parts.Add((side == 1 ? "Left" : side == 2 ? "Right" : "") + Chord.Families[f]);
+                }
+                parts.Add(key);
+                recording = false;
+                Text = "录入";
+                accept(String.Join("+", parts.ToArray()));
+            }
+        }
+    }
+}

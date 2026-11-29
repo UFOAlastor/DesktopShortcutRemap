@@ -35,7 +35,7 @@ internal static class BuildIcon
     {
         using (var bitmap = new Bitmap(size, size, PixelFormat.Format32bppArgb))
         using (var graphics = Graphics.FromImage(bitmap))
-        using (var edge = new SolidBrush(Color.Gray))
+        using (var edge = new SolidBrush(Color.White))
         using (var face = new SolidBrush(Color.FromArgb(24, 24, 24)))
         using (var tile = RoundedTile(1, 30, 7))
         using (var fill = RoundedTile(2.5f, 27, 5.5f))

@@ -1,6 +1,6 @@
 using System;
 
-namespace DesktopGameRemap
+namespace DesktopShortcutRemap
 {
     [Flags]
     internal enum Modifiers
@@ -19,7 +19,7 @@ namespace DesktopGameRemap
     internal enum PressKey
     {
         A = 'A', C = 'C', F = 'F', N = 'N', O = 'O', P = 'P', S = 'S',
-        V = 'V', X = 'X', Z = 'Z', X1 = 256, X2 = 257
+        V = 'V', X = 'X', Z = 'Z', X1 = 256, X2 = 257, Middle, MouseLeft, MouseRight
     }
 
     // Hook-thread-only state. The first down decides the disposition of the entire press,
@@ -27,17 +27,9 @@ namespace DesktopGameRemap
     internal sealed class RemapStateMachine
     {
         private enum PressState { Idle, Passed, Consumed }
-        private static readonly bool[] KeyboardKeys = BuildKeyboardKeys();
-        private readonly PressState[] presses = new PressState[(int)PressKey.X2 + 1];
+        private static readonly bool[] KeyboardKeys = Chord.SupportedKeyboard();
+        private readonly PressState[] presses = new PressState[(int)PressKey.MouseRight + 1];
         private Modifiers physical;
-
-        private static bool[] BuildKeyboardKeys()
-        {
-            var keys = new bool[256];
-            foreach (PressKey key in Enum.GetValues(typeof(PressKey)))
-                if ((int)key < keys.Length) keys[(int)key] = true;
-            return keys;
-        }
 
         internal static bool IsKeyboardKey(int vk)
         {
@@ -49,15 +41,24 @@ namespace DesktopGameRemap
             physical = initial;
             for (int vk = 0; vk < KeyboardKeys.Length; vk++)
                 if (KeyboardKeys[vk] && isDown(vk)) presses[vk] = PressState.Passed;
+            if (isDown(1)) presses[(int)PressKey.MouseLeft] = PressState.Passed;
+            if (isDown(2)) presses[(int)PressKey.MouseRight] = PressState.Passed;
+            if (isDown(4)) presses[(int)PressKey.Middle] = PressState.Passed;
             if (isDown(0x05)) presses[(int)PressKey.X1] = PressState.Passed;
             if (isDown(0x06)) presses[(int)PressKey.X2] = PressState.Passed;
         }
 
-        private ulong modifierVersion, otherModifierVersion;
+        private ulong modifierVersion;
+        private readonly ulong[] lastChange = new ulong[8];
 
-        internal ulong ModifierVersionFor(PressKey key)
+        internal Modifiers Physical { get { return physical; } }
+
+        internal ulong OtherModifierVersion(Modifiers source)
         {
-            return IsKeyboardKey((int)key) ? otherModifierVersion : modifierVersion;
+            ulong latest = 0;
+            for (int bit = 0; bit < lastChange.Length; bit++)
+                if (((int)source & (1 << bit)) == 0 && lastChange[bit] > latest) latest = lastChange[bit];
+            return latest;
         }
 
         internal bool HasConsumedPress
@@ -70,37 +71,19 @@ namespace DesktopGameRemap
             }
         }
 
-        internal bool IsHeld(Modifiers modifier) { return (physical & modifier) != 0; }
-
         internal void ObserveModifier(Modifiers modifier, bool down)
         {
             Modifiers next = down ? physical | modifier : physical & ~modifier;
             if (next == physical) return;
             physical = next;
-            unchecked
-            {
-                modifierVersion++;
-                if (modifier != Modifiers.LeftAlt) otherModifierVersion++;
-            }
+            modifierVersion++;
+            for (int bit = 0; bit < lastChange.Length; bit++)
+                if ((int)modifier == (1 << bit)) lastChange[bit] = modifierVersion;
         }
 
-        internal bool CanMapKeyboard(Modifiers logical)
+        internal bool CanDispatch(Modifiers source, Modifiers logical, ulong originalVersion)
         {
-            // The hook has already seen physical Alt; Win32's asynchronous state can lag it.
-            return physical == Modifiers.LeftAlt && (logical & ~Modifiers.LeftAlt) == 0;
-        }
-
-        internal bool CanMapSide(Modifiers logical)
-        {
-            // Do not change unrelated modifiers or generate a different Windows shortcut.
-            return (physical | logical) == Modifiers.None;
-        }
-
-        internal bool CanDispatch(PressKey key, Modifiers logical, ulong originalVersion)
-        {
-            if (ModifierVersionFor(key) != originalVersion) return false;
-            // The chord qualified on letter-down. A subsequent left Alt release is not a cancellation.
-            return IsKeyboardKey((int)key) ? ((physical | logical) & ~Modifiers.LeftAlt) == 0 : CanMapSide(logical);
+            return ((physical | logical) & ~source) == 0 && OtherModifierVersion(source) == originalVersion;
         }
 
         internal bool IsFirstDown(PressKey key, bool down)

@@ -1,8 +1,11 @@
 using System;
 using System.Reflection;
+using System.IO;
+using System.Collections.Generic;
+using System.Web.Script.Serialization;
 using System.Runtime.InteropServices;
 
-namespace DesktopGameRemap
+namespace DesktopShortcutRemap
 {
     internal static class InputTests
     {
@@ -12,6 +15,8 @@ namespace DesktopGameRemap
             KeyboardShortcutsPairIndependently();
             SideButtonsPairIndependently();
             ModifierRulesAndQueuedWork();
+            MappingPersistence();
+            ShortcutBatches();
             InjectedFlagsAndNativeLayout();
         }
 
@@ -33,10 +38,13 @@ namespace DesktopGameRemap
 
         private static void KeyboardShortcutsPairIndependently()
         {
-            const string expected = "AXCVZFSPNO";
+            var defaults = new MappingTable(MappingRule.Defaults(2));
             for (int vk = 0; vk < 256; vk++)
-                Require(RemapStateMachine.IsKeyboardKey(vk) == (expected.IndexOf((char)vk) >= 0),
-                    "exact set of supported keys: " + vk);
+            {
+                var output = defaults.Find((PressKey)vk, Modifiers.LeftAlt);
+                Require((output != null) == ("AXCVZFSPNO".IndexOf((char)vk) >= 0), "default keys: " + vk);
+                if (output != null) Require(output.Key == vk && output.OutputModifiers(Modifiers.LeftAlt) == Modifiers.LeftControl, "default target");
+            }
             var state = new RemapStateMachine(Modifiers.LeftAlt, vk => vk == 'C');
             Require(!state.IsFirstDown(PressKey.C, true), "C held at startup is already passed");
             Require(state.ObservePress(PressKey.V, true, true), "queued V is consumed while C stays passed");
@@ -58,33 +66,93 @@ namespace DesktopGameRemap
         private static void ModifierRulesAndQueuedWork()
         {
             var state = new RemapStateMachine(Modifiers.None, vk => false);
-            Require(!state.CanMapKeyboard(Modifiers.None), "bare A passes");
-            Require(state.CanMapSide(Modifiers.None), "unmodified side button can map");
-            ulong sideVersion = state.ModifierVersionFor(PressKey.X1);
+            var rules = new MappingTable(MappingRule.Defaults(2));
+            Require(rules.Find(PressKey.A, state.Physical) == null, "bare A passes");
+            Require(rules.Find(PressKey.X2, state.Physical).Key == 9, "unmodified side button maps to Tab");
+            ulong sideVersion = state.OtherModifierVersion(Modifiers.None);
             state.ObserveModifier(Modifiers.LeftAlt, true);
-            Require(state.CanMapKeyboard(Modifiers.LeftAlt), "lone left Alt qualifies");
-            Require(state.CanMapKeyboard(Modifiers.None), "fast Alt+letter qualifies before async Alt catches up");
-            Require(!state.CanMapKeyboard(Modifiers.LeftAlt | Modifiers.LeftControl), "OS-only Ctrl blocks mapping");
-            Require(!state.CanMapSide(Modifiers.None), "physically modified side button passes");
-            ulong version = state.ModifierVersionFor(PressKey.C);
-            state.ObserveModifier(Modifiers.LeftAlt, true);
-            foreach (char vk in "AXCVZFSPNO")
-                Require(state.CanDispatch((PressKey)vk, Modifiers.LeftAlt, version), "eligible keyboard shortcut: " + vk);
-            Require(!state.CanDispatch(PressKey.C, Modifiers.LeftAlt | Modifiers.RightControl, version), "logical Ctrl cancels work");
+            ulong version = state.OtherModifierVersion(Modifiers.LeftAlt);
+            Require(rules.Find(PressKey.C, state.Physical) != null, "physical left Alt qualifies");
+            Require(state.CanDispatch(Modifiers.LeftAlt, Modifiers.None, version), "async Alt may lag");
+            Require(!state.CanDispatch(Modifiers.LeftAlt, Modifiers.LeftControl, version), "logical Ctrl blocks work");
             state.ObserveModifier(Modifiers.LeftAlt, false);
-            Require(state.CanDispatch(PressKey.C, Modifiers.LeftAlt, version), "a fast Alt release preceding the async update still dispatches");
-            Require(state.CanDispatch(PressKey.X, Modifiers.None, version), "a fast Alt release before dispatch still sends the shortcut");
-            Require(!state.CanDispatch(PressKey.X1, Modifiers.None, sideVersion), "Alt transitions still cancel queued mouse shortcuts");
-            Require(!state.CanMapKeyboard(Modifiers.LeftAlt), "stale async Alt cannot turn a bare letter into a shortcut");
-            state.ObserveModifier(Modifiers.LeftAlt, true);
+            Require(state.CanDispatch(Modifiers.LeftAlt, Modifiers.None, version), "fast Alt release still dispatches");
+            Require(!state.CanDispatch(Modifiers.None, Modifiers.None, sideVersion), "extra modifier transitions cancel mouse work");
             state.ObserveModifier(Modifiers.LeftShift, true);
-            Require(!state.CanMapKeyboard(Modifiers.LeftAlt | Modifiers.LeftShift), "Shift+Alt passes");
             state.ObserveModifier(Modifiers.LeftShift, false);
-            Require(!state.CanDispatch(PressKey.V, Modifiers.LeftAlt, version), "other modifier release and return still cancels work");
-            state.ObserveModifier(Modifiers.LeftAlt, false);
-            state.ObserveModifier(Modifiers.RightAlt, true);
-            Require(!state.CanMapKeyboard(Modifiers.RightAlt | Modifiers.LeftControl), "AltGr passes");
-            Require(!state.CanMapKeyboard(Modifiers.RightAlt), "ordinary right Alt also passes");
+            Require(!state.CanDispatch(Modifiers.LeftAlt, Modifiers.None, version), "transient unrelated modifier cancels work");
+            Require(rules.Find(PressKey.C, Modifiers.LeftControl | Modifiers.RightAlt) == null, "AltGr passes by default");
+        }
+
+        private static void MappingPersistence()
+        {
+            var json = new JavaScriptSerializer();
+            var settings = json.Deserialize<Settings>("{\"SideButton\":1}");
+            Require(new MappingTable(settings.Mappings).Find(PressKey.X1, Modifiers.None) != null, "legacy side choice retained");
+            var rule = new MappingRule { From = "Ctrl+Mouse4", To = "Shift+Mouse3" };
+            var bindings = new[] { rule, new MappingRule { From = "F12", To = "RightAlt+PageDown" } };
+            var table = settings.SaveMappings(bindings, delegate { });
+            Require(table.Find(PressKey.X1, Modifiers.LeftControl).Key == (int)PressKey.Middle
+                && table.Find(PressKey.X1, Modifiers.RightControl) != null, "generic Ctrl matches either side");
+            Require(table.Find(PressKey.X1, Modifiers.LeftControl | Modifiers.LeftAlt) == null, "extra modifiers pass");
+            Require(table.Find((PressKey)123, Modifiers.None).OutputModifiers(Modifiers.None) == Modifiers.RightAlt,
+                "bare F12 can produce a sided shortcut");
+            bool failed = false;
+            try { table = settings.SaveMappings(new MappingRule[0], delegate { throw new IOException(); }); }
+            catch (IOException) { failed = true; }
+            Require(failed && settings.Mappings == bindings && table.Find(PressKey.X1, Modifiers.RightControl) != null,
+                "failed save retains both the live table and previous settings");
+            foreach (string bad in new[] { "LeftCtrl+Mouse4", "Ctrl++F", "Oops", "Ctrl+Ctrl+A" })
+            {
+                bool rejected = false;
+                try { new MappingTable(new[] { rule, new MappingRule { From = bad, To = "F8" } }); }
+                catch (ArgumentException) { rejected = true; }
+                Require(rejected, "invalid or overlapping source " + bad);
+            }
+            var roundTrip = json.Deserialize<Settings>(json.Serialize(settings));
+            Require(roundTrip.Mappings.Length == 2 && roundTrip.Mappings[0].From == rule.From, "custom JSON round trip");
+            settings.SaveMappings(new MappingRule[0], delegate { });
+            Require(json.Deserialize<Settings>(json.Serialize(settings)).Mappings.Length == 0, "empty list stays empty");
+        }
+
+        private static void ShortcutBatches()
+        {
+            var batch = new InputHooks.ShortcutBatch();
+            // Advance every possible accepted prefix, then check that recovery rebalances
+            // keys without pressing the requested output again.
+            foreach (var key in new[] { (int)PressKey.C, (int)PressKey.Middle })
+            foreach (var source in new[] { Modifiers.None, Modifiers.LeftAlt, Modifiers.RightWin | Modifiers.LeftShift })
+            foreach (var target in new[] { Modifiers.None, Modifiers.RightControl, Modifiers.LeftWin | Modifiers.LeftShift })
+            {
+                int length = batch.Build(key, source, source, target);
+                var plan = (InputHooks.StrokeStep[])batch.Steps.Clone();
+                for (int accepted = 1; accepted <= length; accepted++)
+                {
+                    var held = new HashSet<int>();
+                    if ((source & Modifiers.LeftAlt) != 0) held.Add(0xA4);
+                    if ((source & Modifiers.RightWin) != 0) held.Add(0x5C);
+                    if ((source & Modifiers.LeftShift) != 0) held.Add(0xA0);
+                    var original = new HashSet<int>(held);
+                    batch.Build(key, source, source, target);
+                    for (int i = 0; i < accepted; i++) ApplyStroke(held, plan[i]);
+                    if (accepted != length)
+                    {
+                        int count = batch.Recover(accepted, source, source, key);
+                        for (int i = 0; i < count; i++)
+                        {
+                            Require(batch.Steps[i].Key != key || batch.Steps[i].Up, "partial recovery never repeats output");
+                            ApplyStroke(held, batch.Steps[i]);
+                        }
+                    }
+                    Require(held.SetEquals(original), "complete or partial shortcut restores held state");
+                }
+            }
+        }
+
+        private static void ApplyStroke(HashSet<int> held, InputHooks.StrokeStep step)
+        {
+            if (step.Up) held.Remove(step.Key);
+            else held.Add(step.Key);
         }
 
         private static void InjectedFlagsAndNativeLayout()

@@ -1,3 +1,16 @@
 /dist/
-*.zip
+/obj/
+/.local/
+/.vs/
+.DS_Store
+Thumbs.db
+*.user
 *.exe
+*.zip
+*.pdb
+*.log
+*.bak
+settings.json
+settings.json.new
+.env
+.env.*
