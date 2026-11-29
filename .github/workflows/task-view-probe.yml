@@ -2,12 +2,21 @@ name: Inspect native Task View on Windows 11
 on:
   push:
     branches: [verify/taskview-uia]
-permissions: {}
+permissions:
+  contents: read
 jobs:
   probe:
     runs-on: windows-11-arm
     timeout-minutes: 6
     steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Compile native UI Automation client
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvarsall.bat" arm64
+          cl /nologo /EHsc tools\TaskViewProbe.cpp ole32.lib oleaut32.lib user32.lib uiautomationcore.lib
       - name: Inspect shell accessibility on an isolated desktop
         shell: powershell
         run: |
@@ -41,10 +50,17 @@ jobs:
             return "$($c.ControlType.ProgrammaticName) class=$($c.ClassName) id=$id fixture=$fixtureName patterns=$pat"
           }
           function Foreground { [System.Windows.Automation.AutomationElement]::FromHandle([Probe]::GetForegroundWindow()) }
+          function Parents($el) {
+            $items = @()
+            for ($i=0; $null -ne $el -and $i -lt 15; $i++) {
+              $items += (Info $el); $el = $walker.GetParent($el)
+            }
+            return $items -join ' < '
+          }
           $a = Start-Process $fixture A -PassThru
           $b = Start-Process $fixture B -PassThru
           try {
-            Start-Sleep -Seconds 1
+            $null = $a.WaitForInputIdle(10000); $null = $b.WaitForInputIdle(10000)
             Write-Host "before: $(Info (Foreground))"
             [Probe]::keybd_event(0x5b,0x5b,1,[uintptr]::Zero)
             [Probe]::keybd_event(9,0x0f,0,[uintptr]::Zero)
@@ -64,6 +80,25 @@ jobs:
               while ($null -ne $child) { Dump $child ($depth+1); $child = $walker.GetNextSibling($child) }
             }
             Dump $root 0
+            & .\TaskViewProbe.exe
+            Write-Host "focus: $(Parents ([System.Windows.Automation.AutomationElement]::FocusedElement))"
+            $desktop = [System.Windows.Automation.AutomationElement]::RootElement
+            $top = $walker.GetFirstChild($desktop)
+            while ($null -ne $top) {
+              Write-Host "top: $(Info $top)"
+              $processName = (Get-Process -Id $top.Current.ProcessId -ErrorAction SilentlyContinue).ProcessName
+              if ($processName -in 'explorer','ShellExperienceHost','ShellHost' -and $top.Current.ClassName -notin 'Shell_TrayWnd','Progman') {
+                $script:count=0; Dump $top 0
+              }
+              $top=$walker.GetNextSibling($top)
+            }
+            $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $seen = @{}
+            foreach ($fx in 0.1,0.3,0.5,0.7,0.9) { foreach ($fy in 0.12,0.3,0.5,0.7,0.88,0.94) {
+              $pt=[System.Windows.Point]::new([int]($screen.Width*$fx),[int]($screen.Height*$fy))
+              $path=Parents ([System.Windows.Automation.AutomationElement]::FromPoint($pt))
+              if (!$seen.ContainsKey($path)) { Write-Host "point $fx $fy = $path"; $seen[$path]=$true }
+            } }
             if ($null -ne $bounds) {
               $x = [int]($bounds.Left+$bounds.Width/2); $y = [int]($bounds.Top+$bounds.Height/2)
               [void][Probe]::SetCursorPos($x,$y)
