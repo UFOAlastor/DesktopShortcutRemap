@@ -106,7 +106,16 @@ namespace DesktopShortcutRemap
                         var ctrlUp = Message.Create(record.Handle, 0x101, (IntPtr)0x11, (IntPtr)(0x1D << 16));
                         Check(record.PreProcessMessage(ref ctrlDown) && trigger.Text == "F8", "Wait for release on a lone modifier.");
                         Check(record.PreProcessMessage(ref ctrlUp) && trigger.Text == "LeftCtrl", "Record left Ctrl on release.");
-                        fields.Single(field => field.AccessibleName == Ui.Get("Output")).Text = "Ctrl+C";
+                        Click(Find<CheckBox>(trigger.Parent, "Shift"));
+                        ChooseChord(trigger, "LeftCtrl+Shift+F8");
+                        var output = fields.Single(field => field.AccessibleName == Ui.Get("Output"));
+                        ChooseChord(output, "Tab");
+                        Click(Find<CheckBox>(output.Parent, "Win"));
+                        Check(output.Text == "Win+Tab", "Add a modifier after choosing the main key.");
+                        var alt = Find<CheckBox>(output.Parent, "Alt");
+                        Click(alt);
+                        Click(alt);
+                        Check(output.Text == "Win+Tab", "Removing one modifier preserves the other keys.");
                         Screenshot(dialog, screenshotDirectory, "editor");
                         Find<Button>(dialog, Ui.Get("Save")).PerformClick();
                     };
@@ -115,8 +124,10 @@ namespace DesktopShortcutRemap
                         edit.Start();
                         Find<Button>(tabs.TabPages[0], Ui.Get("Add")).PerformClick();
                     }
-                    Check(saves == 1 && mappings.Items.Count == 13 && settings.Mappings[12].From == "LeftCtrl"
-                        && hooks.Mappings.FindTap(Modifiers.LeftControl).Key == 'C',
+                    var savedOutput = hooks.Mappings.Find((PressKey)Keys.F8, Modifiers.LeftControl | Modifiers.RightShift);
+                    Check(saves == 1 && mappings.Items.Count == 13 && settings.Mappings[12].From == "LeftCtrl+Shift+F8"
+                        && settings.Mappings[12].To == "Win+Tab" && savedOutput != null && savedOutput.Key == 9
+                        && savedOutput.OutputModifiers(Modifiers.None) == Modifiers.LeftWin,
                         "Saving a rule through the editor updates settings, the list, and the hook table.");
                     Find<Button>(tabs.TabPages[0], Ui.Get("Delete")).PerformClick();
                     Check(saves == 2 && mappings.Items.Count == 12, "Removing the new mapping updates the active table.");
@@ -176,6 +187,21 @@ namespace DesktopShortcutRemap
                     form.Close();
                 }
             }
+        }
+
+        private static void Click(CheckBox box)
+        { SendMessageW(box.Handle, 0x00F5 /* BM_CLICK */, IntPtr.Zero, IntPtr.Zero); }
+
+        [DllImport("user32.dll", ExactSpelling = true)]
+        private static extern IntPtr SendMessageW(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
+
+        private static void ChooseChord(ComboBox field, string chord)
+        {
+            field.DroppedDown = true;
+            Check(field.Items.Contains(chord), "Shortcut offered in the key list: " + chord);
+            field.SelectedItem = chord;
+            field.DroppedDown = false;
+            Check(field.Text == chord, "Selected shortcut displayed: " + chord);
         }
 
         private static void Screenshot(Form form, string directory, string name)

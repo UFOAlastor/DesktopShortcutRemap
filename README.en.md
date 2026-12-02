@@ -20,7 +20,7 @@ If PowerToys or your mouse software already handles the same shortcut, turn off 
 
 ## Customizing mappings
 
-Choose **Add**, enter a **Trigger** and an **Output**, then choose **Save**. Pick a key from the list, type a shortcut, or choose **Record** and press a single key or combination. For example, set the trigger to F8 and the output to Ctrl+C to copy with one key. To record a mouse button, press it over the recording button. Saved rules take effect immediately.
+Choose **Add**, enter a **Trigger** and an **Output**, then choose **Save**. To build a shortcut, check one or more modifiers and pick the main key from the list. For Ctrl+Shift+T, check Ctrl and Shift and choose T. You can also type a shortcut or choose **Record** and press it. For example, set the trigger to F8 and the output to Ctrl+C to copy with one key. To record a mouse button, press it over the recording button. Saved rules take effect immediately.
 
 | Trigger | Output | Result |
 | --- | --- | --- |
@@ -33,7 +33,7 @@ Choose **Add**, enter a **Trigger** and an **Output**, then choose **Save**. Pic
 - **Each press produces one output.** Holding the trigger does not repeat the action. Assigning the unmodified left mouse button also takes over ordinary clicks and drags.
 - Double-click a rule to edit it or select it and choose **Delete**. You can remove every rule or use **Restore defaults**. The preset maps left Alt with A, X, C, V, Z, F, S, P, N, O and B to the corresponding Ctrl shortcuts, and mouse button 5 to Win+Tab.
 
-Press **Win+Tab** to open Task View, point at a window thumbnail, then trigger **Win+Tab** again to switch immediately. Either time, use the keyboard shortcut itself or any keyboard or mouse button mapped to Win+Tab. Resting the pointer on a thumbnail keeps Task View open. Confirming over a close button, empty space or a virtual desktop leaves the windows alone. This option is on by default under **Mappings**.
+Press **Win+Tab** to open Task View, point at a window thumbnail, then trigger **Win+Tab** again to switch immediately. Either time, use the keyboard shortcut itself or any keyboard or mouse button mapped to Win+Tab. Resting the pointer on a thumbnail keeps Task View open. Triggering Win+Tab over empty space, a close button or a virtual desktop dismisses Task View and returns to the previous window. This option is on by default under **Mappings**.
 
 ## Game exclusions
 

@@ -42,7 +42,7 @@
   "DefaultsTitle": "恢复默认映射",
   "AddMapping": "添加映射",
   "EditMapping": "编辑映射",
-  "EntryExample": "按一个键或一组组合键即可录入，也可直接输入 F8、Mouse4 或 Ctrl+C。",
+  "EntryExample": "勾选修饰键并下拉选择主键，也可直接输入组合键或点“录入”。",
   "Save": "保存",
   "Cancel": "取消",
   "Record": "录入",

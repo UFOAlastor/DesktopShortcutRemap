@@ -152,6 +152,7 @@ namespace DesktopShortcutRemap
         private sealed class ChordPicker : TableLayoutPanel
         {
             private readonly ComboBox input;
+            private readonly CheckBox[] modifiers = new CheckBox[Chord.Families.Length];
 
             internal ChordPicker(string title, string value, bool trigger)
             {
@@ -162,11 +163,59 @@ namespace DesktopShortcutRemap
                 SetColumnSpan(label, 2);
                 Controls.Add(label, 0, 0);
                 input = new ComboBox { Width = 244, AccessibleName = title, MaxLength = 96, MaxDropDownItems = 12 };
-                input.Items.AddRange(Chord.KeyNames(trigger));
+                var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
+                for (int i = 0; i < modifiers.Length; i++)
+                {
+                    string family = Chord.Families[i];
+                    var box = new CheckBox { Text = family, AutoSize = true };
+                    modifiers[i] = box;
+                    row.Controls.Add(box);
+                    box.Click += delegate
+                    {
+                        var parts = new List<string>(Parts());
+                        Modifiers mask = Chord.ModifierMask(family);
+                        parts.RemoveAll(part => (Chord.ModifierMask(part) & mask) != 0);
+                        if (box.Checked)
+                        {
+                            int key = parts.FindIndex(part => Chord.ModifierMask(part) == Modifiers.None);
+                            parts.Insert(key < 0 ? parts.Count : key, family);
+                        }
+                        input.Text = String.Join("+", parts.ToArray());
+                    };
+                }
+                Controls.Add(row, 0, 1);
+                SetColumnSpan(row, 2);
+                input.TextChanged += delegate
+                {
+                    Modifiers selected = Modifiers.None;
+                    foreach (string part in Parts()) selected |= Chord.ModifierMask(part);
+                    foreach (var box in modifiers) box.Checked = (selected & Chord.ModifierMask(box.Text)) != 0;
+                };
+                // The editable text is the source of truth, including sided modifiers.
+                // Offer complete chords so choosing a different main key preserves them.
+                input.DropDown += delegate
+                {
+                    string current = input.Text;
+                    var prefix = new List<string>();
+                    foreach (string part in Parts())
+                        if (Chord.ModifierMask(part) != Modifiers.None) prefix.Add(part);
+                    string lead = prefix.Count == 0 ? "" : String.Join("+", prefix.ToArray()) + "+";
+                    input.BeginUpdate();
+                    try
+                    {
+                        input.Items.Clear();
+                        foreach (string key in Chord.KeyNames(trigger && prefix.Count == 0)) input.Items.Add(lead + key);
+                        input.Text = current;
+                    }
+                    finally { input.EndUpdate(); }
+                };
                 input.Text = value;
-                Controls.Add(input, 0, 1);
-                Controls.Add(new RecordButton(delegate(string chord) { input.Text = chord; input.Focus(); }, trigger), 1, 1);
+                Controls.Add(input, 0, 2);
+                Controls.Add(new RecordButton(delegate(string chord) { input.Text = chord; input.Focus(); }, trigger), 1, 2);
             }
+
+            private string[] Parts()
+            { return input.Text.Split(new[] { '+' }, StringSplitOptions.RemoveEmptyEntries); }
 
             internal string Value { get { return input.Text.Trim(); } }
         }

@@ -10,6 +10,8 @@ namespace DesktopShortcutRemap
     internal sealed class TaskViewSelection
     {
         private const string HostClass = "XamlExplorerHostIslandWindow";
+        private static readonly Chord WinTab = Chord.Parse("Win+Tab");
+        private static readonly Chord Dismiss = Chord.Parse("Escape");
         private int busy;
 
         internal static bool IsWinTab(int key, Modifiers modifiers)
@@ -31,7 +33,7 @@ namespace DesktopShortcutRemap
 
         // The hook captures the pointer when Win+Tab is pressed. All UIA work runs
         // off the hook thread, and only in response to a shortcut confirmation.
-        internal void Confirm(IntPtr window, Point point, Func<bool> allowed, Action ordinaryShortcut)
+        internal void Confirm(IntPtr window, Point point, Func<bool> allowed, Action<Chord> sendShortcut)
         {
             if (Interlocked.CompareExchange(ref busy, 1, 0) != 0) return;
             ThreadPool.QueueUserWorkItem(delegate
@@ -43,14 +45,17 @@ namespace DesktopShortcutRemap
                     var root = Timeline(window);
                     if (root == null)
                     {
-                        if (allowed() && window == GetForegroundWindow()) ordinaryShortcut();
+                        if (allowed() && window == GetForegroundWindow()) sendShortcut(WinTab);
                         return;
                     }
                     var hit = Hit(root, point);
                     object pattern;
-                    if (hit != null && hit.TryGetCurrentPattern(InvokePattern.Pattern, out pattern)
-                        && allowed() && window == GetForegroundWindow())
-                        ((InvokePattern)pattern).Invoke();
+                    if (hit == null)
+                    {
+                        if (allowed() && window == GetForegroundWindow()) sendShortcut(Dismiss);
+                    }
+                    else if (hit.TryGetCurrentPattern(InvokePattern.Pattern, out pattern)
+                        && allowed() && window == GetForegroundWindow()) ((InvokePattern)pattern).Invoke();
                 }
                 catch (ElementNotAvailableException) { }
                 catch (InvalidOperationException) { }

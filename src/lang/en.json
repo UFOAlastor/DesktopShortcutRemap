@@ -42,7 +42,7 @@
   "DefaultsTitle": "Restore default mappings",
   "AddMapping": "Add mapping",
   "EditMapping": "Edit mapping",
-  "EntryExample": "Record a single key or a shortcut, or type F8, Mouse4 or Ctrl+C.",
+  "EntryExample": "Check modifiers and choose a key, type a shortcut, or use Record.",
   "Save": "Save",
   "Cancel": "Cancel",
   "Record": "Record",

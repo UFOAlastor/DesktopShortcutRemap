@@ -25,7 +25,6 @@ namespace DesktopShortcutRemap
 
         private readonly Func<Target> readAllowed;
         private readonly Func<Target, bool> stillAllowed;
-        private static readonly Chord WinTab = Chord.Parse("Win+Tab");
         private bool tabDown, consumeTab;
         private Modifiers maskWinRelease;
         private Modifiers deliveredModifiers;
@@ -289,14 +288,16 @@ namespace DesktopShortcutRemap
 
             consumeTab = true;
             maskWinRelease |= deliveredModifiers;
-            var pending = new Pending { Target = target, Table = Mappings, Source = deliveredModifiers, Key = (PressKey)9,
-                Version = state.OtherModifierVersion(deliveredModifiers), Output = WinTab,
+            Modifiers source = deliveredModifiers | state.Physical;
+            var pending = new Pending { Target = target, Table = Mappings, Source = source, Key = (PressKey)9,
+                Version = state.OtherModifierVersion(source),
                 SelectionGeneration = Interlocked.Read(ref selectionGeneration) };
             selection.Confirm(target.Window, new Point(point.X, point.Y),
                 () => !stopping && !Paused && TaskViewSelectionEnabled && Mappings == pending.Table
                     && pending.SelectionGeneration == Interlocked.Read(ref selectionGeneration) && stillAllowed(target),
-                delegate
+                delegate(Chord output)
                 {
+                    pending.Output = output;
                     ordinaryShortcuts.Enqueue(pending);
                     PostThreadMessageW(threadId, ResumeShortcut, UIntPtr.Zero, IntPtr.Zero);
                 });

@@ -52,19 +52,26 @@ namespace DesktopShortcutRemap
                         new MappingRule { From = "F8", To = "Win+Tab" },
                         new MappingRule { From = "Mouse3", To = "RightWin+Tab" },
                         new MappingRule { From = "Ctrl", To = "Win+Tab" } });
-                    foreach (var excluded in new[] { Center(view.CloseA), Center(view.Desktops) })
-                    {
-                        Move(excluded);
-                        if (TaskViewSelection.Hit(view.Root, excluded) != null) throw new Exception("Excluded control classified as a thumbnail.");
-                        PressWinTab();
-                        Thread.Sleep(600);
-                        if (GetForegroundWindow() != host || a.HasExited) throw new Exception("Win+Tab selected an excluded control.");
-                    }
-
                     Move(Center(view.B));
                     PressWinTab();
                     WaitForActivation(host, b, a);
                     Console.WriteLine("Direct Win+Tab selected the second fixture.");
+                    // Establish B as the previous window before testing cancellation.
+                    for (int region = 0; region < 3; region++)
+                    {
+                        view = OpenView();
+                        host = view.Host;
+                        thread = GetWindowThreadProcessId(host, out shellPid);
+                        target = new Target(host, shellPid, thread, 0);
+                        Point excluded = region == 0 ? Background(view) :
+                            region == 1 ? Center(view.CloseA) : Center(view.Desktops);
+                        Move(excluded);
+                        if (TaskViewSelection.Hit(view.Root, excluded) != null) throw new Exception("Excluded point classified as a thumbnail.");
+                        if (region == 2) SendMapped(hooks, rules.Find(PressKey.Middle, Modifiers.None));
+                        else PressWinTab();
+                        WaitForActivation(host, b, a);
+                    }
+                    Console.WriteLine("Background, close button and desktop strip dismissed Task View and restored fixture B.");
                     bool selectA = true;
                     foreach (var output in new[] { rules.Find((PressKey)0x77, Modifiers.None),
                         rules.Find(PressKey.Middle, Modifiers.None), rules.FindTap(Modifiers.LeftControl) })
@@ -74,9 +81,7 @@ namespace DesktopShortcutRemap
                         thread = GetWindowThreadProcessId(host, out shellPid);
                         target = new Target(host, shellPid, thread, 0);
                         Move(Center(selectA ? view.A : view.B));
-                        var batch = new InputHooks.ShortcutBatch();
-                        int length = batch.Build(output.Key, Modifiers.None, Modifiers.None, output.OutputModifiers(Modifiers.None));
-                        if (hooks.SendBatch(batch, length) != length) throw new Exception("Mapped Win+Tab output failed.");
+                        SendMapped(hooks, output);
                         WaitForActivation(host, selectA ? a : b, selectA ? b : a);
                         selectA = !selectA;
                     }
@@ -88,6 +93,32 @@ namespace DesktopShortcutRemap
                 if (!a.HasExited) a.Kill();
                 if (!b.HasExited) b.Kill();
             }
+        }
+
+        private static void SendMapped(InputHooks hooks, Chord output)
+        {
+            var batch = new InputHooks.ShortcutBatch();
+            int length = batch.Build(output.Key, Modifiers.None, Modifiers.None, output.OutputModifiers(Modifiers.None));
+            if (hooks.SendBatch(batch, length) != length) throw new Exception("Mapped Win+Tab output failed.");
+        }
+
+        private static Point Background(View view)
+        {
+            Rect bounds = view.Root.Current.BoundingRectangle;
+            var list = TaskViewSelection.Child(view.Root, "SwitchItemListControl", ControlType.List);
+            var windows = list.FindAll(TreeScope.Children,
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem));
+            for (double y = bounds.Top + 5; y < bounds.Bottom; y += 32)
+                for (double x = bounds.Left + 5; x < bounds.Right; x += 32)
+                {
+                    var point = new Point(x, y);
+                    if (view.Desktops.Contains(point)) continue;
+                    bool covered = false;
+                    foreach (AutomationElement item in windows)
+                        if (item.Current.BoundingRectangle.Contains(point)) { covered = true; break; }
+                    if (!covered) return point;
+                }
+            throw new Exception("No Task View background point outside thumbnails and the desktop strip.");
         }
 
         private static void WaitForActivation(IntPtr host, Process expected, Process other)
